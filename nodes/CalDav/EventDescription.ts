@@ -13,6 +13,12 @@ export const eventOperations: INodeProperties[] = [
 		},
 		options: [
 			{
+				name: 'Apply Invitation',
+				value: 'applyInvitation',
+				description: 'Recheck and apply one approved invitation change',
+				action: 'Apply an invitation',
+			},
+			{
 				name: 'Create',
 				value: 'create',
 				description: 'Create a new calendar event',
@@ -49,6 +55,12 @@ export const eventOperations: INodeProperties[] = [
 				action: 'Move an event',
 			},
 			{
+				name: 'Preview Invitation',
+				value: 'previewInvitation',
+				description: 'Check a calendar invitation against visible calendars without writing',
+				action: 'Preview an invitation',
+			},
+			{
 				name: 'Search',
 				value: 'search',
 				description: 'Search events by keyword in title, description, or location',
@@ -82,9 +94,60 @@ const calendarParameter: INodeProperties = {
 	},
 };
 
+const invitationApply = { show: { resource: ['event'], operation: ['applyInvitation'] } };
+const invitationFields: INodeProperties[] = [
+	{
+		displayName: 'Invitation ICS',
+		name: 'invitationIcs',
+		type: 'string',
+		typeOptions: { rows: 5 },
+		required: true,
+		default: '',
+		description: 'One UID with its optional exceptions from IMAP Prepare CalDAV Sync',
+		displayOptions: {
+			show: { resource: ['event'], operation: ['previewInvitation', 'applyInvitation'] },
+		},
+	},
+	{
+		displayName: 'Review ID',
+		name: 'reviewId',
+		type: 'string',
+		required: true,
+		default: '',
+		description: 'The reviewId returned by Preview Invitation for these exact inputs',
+		displayOptions: invitationApply,
+	},
+	{
+		displayName: 'Approved',
+		name: 'approved',
+		type: 'boolean',
+		default: false,
+		description:
+			'Whether a human approved this exact preview. Map only a trusted approval response.',
+		displayOptions: invitationApply,
+	},
+	{
+		displayName: 'Allow Conflicts',
+		name: 'allowConflicts',
+		type: 'boolean',
+		default: false,
+		description: 'Whether to apply a reviewed change despite reported overlaps',
+		displayOptions: invitationApply,
+	},
+	{
+		displayName: 'Allow Delete',
+		name: 'allowDelete',
+		type: 'boolean',
+		default: false,
+		description: 'Whether to allow an approved cancellation to delete the managed event',
+		displayOptions: invitationApply,
+	},
+];
+
 export const eventFields: INodeProperties[] = [
 	// ─────────── shared: Calendar ───────────
 	calendarParameter,
+	...invitationFields,
 
 	// ─────────── Event: Get / Delete / Update by UID ───────────
 	{
@@ -140,7 +203,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['delete', 'update'],
+				operation: ['applyInvitation', 'delete', 'update'],
 			},
 		},
 	},

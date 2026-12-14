@@ -19,7 +19,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       # Node 22 only, and not by preference: the dev toolchain pulls
       # n8n-workflow -> @n8n/expression-runtime -> isolated-vm, a native module
@@ -30,7 +30,7 @@ jobs:
       # depends only on fast-xml-parser and ical.js — `npm ls --omit=dev` shows
       # no isolated-vm — which is why package.json still declares >=20.15.
       # Re-adding a Node 20 matrix entry will go red at `npm ci`.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -56,9 +56,9 @@ jobs:
   package:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -69,6 +69,12 @@ jobs:
 
       - name: Check tarball contents
         run: npm run check:package
+      - run: npm pack
+      - uses: actions/upload-artifact@v6
+        with:
+          name: caldav-pro-npm-package
+          path: n8n-nodes-caldav-pro-*.tgz
+          if-no-files-found: error
 
   # Guards the one thing tests cannot: that the version being tagged is the
   # version in package.json.
@@ -76,7 +82,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Compare tag with package.json
         run: |
           tag="${GITHUB_REF_NAME#v}"

@@ -10,6 +10,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { randomUUID } from 'crypto';
+import { syncInvitation } from './InvitationSync';
 import { calendarDiagnostic } from './CalendarDiagnostics';
 
 import {
@@ -547,7 +548,17 @@ export class CalDav implements INodeType {
 									i,
 								);
 
-					if (operation === 'create') {
+					if (operation === 'previewInvitation' || operation === 'applyInvitation') {
+						const json = await syncInvitation(
+							this,
+							i,
+							serverUrl,
+							username,
+							calUrlNormalised,
+							operation === 'applyInvitation',
+						);
+						returnData.push({ json, pairedItem: { item: i } });
+					} else if (operation === 'create') {
 						const summary = String(this.getNodeParameter('summary', i, '') ?? '');
 						const start = String(this.getNodeParameter('start', i, '') ?? '').trim();
 						const end = String(this.getNodeParameter('end', i, '') ?? '').trim();

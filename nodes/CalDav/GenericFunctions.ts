@@ -7,7 +7,7 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError } from 'n8n-workflow';
-import { XMLParser } from 'fast-xml-parser';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 // ical.js is a CommonJS module; default import works under esModuleInterop.
 import ICAL from 'ical.js';
 
@@ -201,9 +201,12 @@ export async function davRequest(
  * Extract href values from a WebDAV multistatus response XML. Each
  * d:response has one d:href identifying the resource it describes.
  */
-function extractResponses(xml: string): any[] {
+function extractResponses(xml: string, strict = false): any[] {
 	const parsed = xmlParser.parse(xml);
-	const root = parsed.multistatus ?? parsed['multistatus'];
+	if (strict && !Object.hasOwn(parsed, 'multistatus')) {
+		throw new Error('Invalid CalDAV multistatus response');
+	}
+	const root = parsed.multistatus;
 	if (!root) return [];
 	const responses = root.response;
 	if (!responses) return [];
@@ -625,7 +628,7 @@ function isKnownZone(tz: string): boolean {
  * the second settles DST boundaries where the offset differs between the guess
  * and the real instant.
  */
-function wallClockToInstant(w: WallClock, tz: string): Date {
+export function wallClockToInstant(w: WallClock, tz: string): Date {
 	const target = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
 	let guess = target;
 	for (let pass = 0; pass < 2; pass++) {
@@ -660,7 +663,7 @@ function wallClockToInstant(w: WallClock, tz: string): Date {
  * The VTIMEZONE is still the best source for a TZID we cannot map, such as an
  * Outlook-style "W. Europe Standard Time".
  */
-function instantOf(time: any, tzid?: string): Date {
+export function instantOf(time: any, tzid?: string): Date {
 	if (time.isDate) {
 		return new Date(Date.UTC(time.year, time.month - 1, time.day));
 	}
@@ -1413,14 +1416,14 @@ function escapeXml(value: string): string {
 }
 
 /**
- * A calendar-query that asks only which resource holds a given UID. No
- * calendar-data is requested — we want the href, not the event.
+ * Request calendar data for exact UID comparisons during invitation review.
+ * The original URL lookup needs only the href and ETag.
  */
-export function buildUidQueryReport(uid: string): string {
+export function buildUidQueryReport(uid: string, includeData = false): string {
 	return `<?xml version="1.0" encoding="utf-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:prop>
-    <d:getetag/>
+    <d:getetag/>${includeData ? '<c:calendar-data/>' : ''}
   </d:prop>
   <c:filter>
     <c:comp-filter name="VCALENDAR">
@@ -1549,4 +1552,27 @@ export function parseCalendarQueryResponse(
 		events.push(...expandCalendarObject(raw, url, etag, rangeStart, rangeEnd, localZone));
 	}
 	return events;
+}
+
+// A missing or unreadable result must never look like an empty calendar at write time.
+export function invitationResources(xml: string, calendar: string) {
+	if (XMLValidator.validate(xml) !== true) throw new Error('Invalid CalDAV multistatus response');
+	return extractResponses(xml, true).map((r) => {
+		const part = getFirstPropstat(r);
+		const data = part?.prop?.['calendar-data'];
+		const raw = typeof data === 'string' ? data : data?.['#text'];
+		if (!raw || !r.href || (part.status && !/\s200\b/.test(part.status))) {
+			throw new Error('Incomplete CalDAV calendar query');
+		}
+		const url = absoluteUrl(r.href, calendar, SERVER_HREF);
+		if (
+			!url.startsWith(calendar) ||
+			new URL(url).href !== url ||
+			url === calendar ||
+			url.slice(calendar.length).includes('/')
+		) {
+			throw new Error('Unexpected calendar resource URL');
+		}
+		return { url, raw: String(raw), etag: ifMatchHeader(part.prop.getetag) };
+	});
 }
