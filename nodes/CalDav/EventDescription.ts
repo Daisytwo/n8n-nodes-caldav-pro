@@ -18,12 +18,15 @@ export const eventOperations: INodeProperties[] = [
 				description: 'Create a new calendar event',
 				action: 'Create an event',
 			},
+			{ name: 'Create or Update', value: 'upsert', action: 'Create or update an event by UID' },
 			{
 				name: 'Delete',
 				value: 'delete',
 				description: 'Delete a calendar event by its UID or URL',
 				action: 'Delete an event',
 			},
+			{ name: 'Duplicate', value: 'duplicate', action: 'Duplicate an event' },
+			{ name: 'Export ICS', value: 'export', action: 'Export an event as ICS' },
 			{
 				name: 'Get',
 				value: 'get',
@@ -42,12 +45,14 @@ export const eventOperations: INodeProperties[] = [
 				description: 'Get the next upcoming event(s) starting from now',
 				action: 'Get the next event',
 			},
+			{ name: 'Import ICS', value: 'import', action: 'Import one ICS event or series' },
 			{
 				name: 'Move',
 				value: 'move',
-				description: 'Move an event to a different calendar (keeps the same UID)',
+				description: 'Move to another calendar. A detached occurrence gets a new UID.',
 				action: 'Move an event',
 			},
+			{ name: 'Respond', value: 'respond', action: 'Update an attendee response' },
 			{
 				name: 'Search',
 				value: 'search',
@@ -65,7 +70,7 @@ export const eventOperations: INodeProperties[] = [
 	},
 ];
 
-const calendarParameter: INodeProperties = {
+export const calendarParameter: INodeProperties = {
 	displayName: 'Calendar Name or ID',
 	name: 'calendar',
 	type: 'options',
@@ -74,7 +79,8 @@ const calendarParameter: INodeProperties = {
 	},
 	required: true,
 	default: '',
-	description: 'The CalDAV calendar to operate on. Three options: (1) pick a specific calendar from the dropdown; (2) pick "🏠 Default Calendar (From Credentials)" to use the calendar configured in the CalDAV credential — works for any operation; (3) pick "⭐ All Calendars (Search Across)" to query every visible calendar at once — only valid for Get Many / Get Next / Search. For Move, this is the SOURCE calendar. The values are full calendar URLs. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+	description:
+		'The CalDAV calendar to operate on. Three options: (1) pick a specific calendar from the dropdown; (2) pick "🏠 Default Calendar (From Credentials)" to use the calendar configured in the CalDAV credential — works for any operation; (3) pick "⭐ All Calendars (Search Across)" to query every visible calendar at once — only valid for Get Many / Get Next / Search. For Move, this is the SOURCE calendar. The values are full calendar URLs. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 	displayOptions: {
 		show: {
 			resource: ['event'],
@@ -84,7 +90,6 @@ const calendarParameter: INodeProperties = {
 
 export const eventFields: INodeProperties[] = [
 	// ─────────── shared: Calendar ───────────
-	calendarParameter,
 
 	// ─────────── Event: Get / Delete / Update by UID ───────────
 	{
@@ -97,7 +102,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['delete', 'get', 'move', 'update'],
+				operation: ['delete', 'get', 'move', 'update', 'respond', 'duplicate', 'export'],
 			},
 		},
 	},
@@ -107,11 +112,12 @@ export const eventFields: INodeProperties[] = [
 		type: 'string',
 		default: '',
 		placeholder: 'https://sync.example.com/calendars/user/uuid/abc123.ics',
-		description: 'The exact URL of the event resource, as returned in the "URL" field by Get / Get Many / Get Next / Search. Prefer this when chaining from a read operation: it addresses the event directly and skips the UID lookup. Takes precedence over Event UID when both are given.',
+		description:
+			'The exact URL of the event resource, as returned in the "URL" field by Get / Get Many / Get Next / Search. Prefer this when chaining from a read operation: it addresses the event directly and skips the UID lookup. Takes precedence over Event UID when both are given.',
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['delete', 'get', 'move', 'update'],
+				operation: ['delete', 'get', 'move', 'update', 'respond', 'duplicate', 'export'],
 			},
 		},
 	},
@@ -126,7 +132,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['delete', 'update'],
+				operation: ['delete', 'update', 'move', 'duplicate'],
 			},
 		},
 	},
@@ -140,7 +146,16 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['delete', 'update'],
+				operation: [
+					'delete',
+					'update',
+					'move',
+					'duplicate',
+					'respond',
+					'import',
+					'create',
+					'upsert',
+				],
 			},
 		},
 	},
@@ -158,7 +173,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['move'],
+				operation: ['move', 'duplicate'],
 			},
 		},
 	},
@@ -211,7 +226,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['create'],
+				operation: ['create', 'upsert'],
 			},
 		},
 	},
@@ -226,7 +241,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['create'],
+				operation: ['create', 'upsert'],
 			},
 		},
 	},
@@ -241,7 +256,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['create'],
+				operation: ['create', 'upsert'],
 			},
 		},
 	},
@@ -299,7 +314,7 @@ export const eventFields: INodeProperties[] = [
 		displayOptions: {
 			show: {
 				resource: ['event'],
-				operation: ['create', 'update'],
+				operation: ['create', 'update', 'upsert'],
 			},
 		},
 		options: [
@@ -310,6 +325,15 @@ export const eventFields: INodeProperties[] = [
 				default: false,
 				description:
 					'Whether the event spans full days (no time component). If true, only the calendar date part of Start/End is used and the time and timezone are ignored. A one-day event needs Start and End on the same day. On Update, omit this field to keep the event as it is stored.',
+			},
+			{
+				displayName: 'Attachment URLs',
+				name: 'attachments',
+				type: 'string',
+				typeOptions: { rows: 3 },
+				default: '',
+				description:
+					'One HTTPS link per line. Replaces all attachments. Leave this field out to preserve attachments.',
 			},
 			{
 				displayName: 'Attendees',
@@ -331,7 +355,7 @@ export const eventFields: INodeProperties[] = [
 								type: 'string',
 								placeholder: 'alice@example.com',
 								default: '',
-								description: 'The attendee\'s email address',
+								description: "The attendee's email address",
 							},
 							{
 								displayName: 'Name',
@@ -420,6 +444,7 @@ export const eventFields: INodeProperties[] = [
 			{
 				displayName: 'UID',
 				name: 'uid',
+				displayOptions: { show: { '/operation': ['create'] } },
 				type: 'string',
 				default: '',
 				description:
@@ -483,6 +508,7 @@ export const eventFields: INodeProperties[] = [
 			show: {
 				resource: ['event'],
 				operation: ['getAll', 'search'],
+				timeRange: ['custom'],
 			},
 		},
 	},
@@ -498,6 +524,7 @@ export const eventFields: INodeProperties[] = [
 			show: {
 				resource: ['event'],
 				operation: ['getAll', 'search'],
+				timeRange: ['custom'],
 			},
 		},
 	},

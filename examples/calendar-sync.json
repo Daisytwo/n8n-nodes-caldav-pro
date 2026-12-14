@@ -1,0 +1,123 @@
+{
+  "name": "CalDAV Pro · Termine in einen zweiten Kalender kopieren",
+  "active": false,
+  "nodes": [
+    {
+      "id": "29d190ef-fc90-47e7-9733-f6e79a0f72fc",
+      "name": "Manuell testen",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "475c942b-f263-4dde-8497-5c36339915c5",
+      "name": "Quellkalender lesen",
+      "type": "n8n-nodes-caldav-pro.calDav",
+      "typeVersion": 2,
+      "parameters": {
+        "resource": "event",
+        "operation": "getAll",
+        "calendar": "",
+        "timeRange": "thisMonth",
+        "returnAll": true,
+        "outputProfile": "full",
+        "calendarError": "stop"
+      },
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "id": "29db2a93-8788-4b8d-9a86-762131ff0f6a",
+      "name": "Ein Objekt pro Serie",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const seen=new Set();\nreturn $input.all().filter(({json:e})=>{ if(seen.has(e.url))return false; seen.add(e.url);return true; });"
+      },
+      "position": [
+        550,
+        0
+      ]
+    },
+    {
+      "id": "45dfecec-c75b-47ba-9a4e-bd989c009a1e",
+      "name": "Ziel prüfen",
+      "type": "n8n-nodes-caldav-pro.calDav",
+      "typeVersion": 2,
+      "parameters": {
+        "resource": "event",
+        "operation": "import",
+        "calendar": "",
+        "ics": "={{ $json.raw }}",
+        "duplicateHandling": "update",
+        "entireSeries": true,
+        "dryRun": true
+      },
+      "position": [
+        825,
+        0
+      ]
+    },
+    {
+      "id": "91c35a2a-27df-46de-9a52-350ee42e6eda",
+      "name": "Einrichtung",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Termine in einen zweiten Kalender kopieren\nVerschiedene Kalender auswählen. Vorschau für diesen Monat, inklusive ganzer Serien. Ohne Dry Run werden vorhandene Zielobjekte mit derselben UID ersetzt. Keine Löschweitergabe.",
+        "width": 650,
+        "height": 150,
+        "color": 5
+      },
+      "position": [
+        -45,
+        -240
+      ]
+    }
+  ],
+  "connections": {
+    "Manuell testen": {
+      "main": [
+        [
+          {
+            "node": "Quellkalender lesen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quellkalender lesen": {
+      "main": [
+        [
+          {
+            "node": "Ein Objekt pro Serie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ein Objekt pro Serie": {
+      "main": [
+        [
+          {
+            "node": "Ziel prüfen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Berlin"
+  }
+}

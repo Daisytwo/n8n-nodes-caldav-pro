@@ -1,0 +1,80 @@
+{
+  "name": "CalDAV Pro · Drei freie Vormittagstermine",
+  "active": false,
+  "nodes": [
+    {
+      "id": "adc07bbd-f4ef-4656-a211-857d376561f2",
+      "name": "Manuell testen",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "f6771a5c-8311-40bd-a2b9-b55d708f5877",
+      "name": "Freie Zeiten",
+      "type": "n8n-nodes-caldav-pro.calDav",
+      "typeVersion": 2,
+      "parameters": {
+        "resource": "availability",
+        "operation": "slots",
+        "calendar": "__ALL__",
+        "calendarError": "stop",
+        "timeRange": "nextWeek",
+        "duration": 60,
+        "workStart": "08:00",
+        "workEnd": "12:00",
+        "maxResults": 3,
+        "interval": 15,
+        "slotTimezone": "Europe/Berlin",
+        "workDays": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+        ]
+      },
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "id": "47adfff6-83d0-4afc-bbd8-9297c5778c03",
+      "name": "Einrichtung",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Drei freie Vormittagstermine\nCalDAV-Zugang auswählen. Durchsucht alle sichtbaren Kalender für nächste Woche. Ändere Arbeitszeiten, Feiertage und Dauer nach Bedarf.",
+        "width": 650,
+        "height": 150,
+        "color": 5
+      },
+      "position": [
+        -45,
+        -240
+      ]
+    }
+  ],
+  "connections": {
+    "Manuell testen": {
+      "main": [
+        [
+          {
+            "node": "Freie Zeiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Berlin"
+  }
+}

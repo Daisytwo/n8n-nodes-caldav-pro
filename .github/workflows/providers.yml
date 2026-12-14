@@ -1,0 +1,43 @@
+name: Calendar integration
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  radicale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci && npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install radicale==3.9.3
+      - run: bash scripts/radicale.sh
+  nextcloud:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci && npm run build
+      - name: Run against disposable Nextcloud
+        run: |
+          export TEST_DAV_PASSWORD="$(openssl rand -hex 18)"
+          docker run -d --name calendar -p 127.0.0.1:8080:80 \
+            -e SQLITE_DATABASE=calendar -e NEXTCLOUD_ADMIN_USER=fixture \
+            -e NEXTCLOUD_ADMIN_PASSWORD="$TEST_DAV_PASSWORD" \
+            -e NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 nextcloud:32-apache
+          trap 'docker rm -fv calendar' EXIT
+          for i in {1..90}; do
+            if curl -fs http://127.0.0.1:8080/status.php | grep -q '"installed":true'; then break; fi
+            sleep 2
+          done
+          node scripts/provider.mjs --nextcloud

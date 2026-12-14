@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-caldav-pro",
-  "version": "3.5.2",
+  "version": "4.1.0-rc.1",
   "description": "n8n community node for CalDAV calendars (Infomaniak, NextCloud, iCloud, Fastmail). Usable as AI Agent tool.",
   "keywords": [
     "n8n-community-node-package",
@@ -46,7 +46,8 @@
       "dist/credentials/IcsFeedApi.credentials.js"
     ],
     "nodes": [
-      "dist/nodes/CalDav/CalDav.node.js"
+      "dist/nodes/CalDav/CalDav.node.js",
+      "dist/nodes/CalDav/CalDavTrigger.node.js"
     ]
   },
   "dependencies": {

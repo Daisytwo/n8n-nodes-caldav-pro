@@ -82,7 +82,7 @@ for (const version of manifest) {
 
  test(`n8n ${version.version}: negative control exposes resource-as-auth regression`, () => {
   const gated = structuredClone(description);
-  gated.credentials[0].displayOptions = { show: { resource: ['calendar', 'event'] } };
+  gated.credentials[0].displayOptions = { show: { resource: ['calendar','event','availability','task'] } };
   gated.credentials[1].displayOptions = { show: { resource: ['icsFeed'] } };
   assert.equal(utils.getMainAuthField(gated)?.name, 'resource');
   activeDescription = gated;
@@ -92,7 +92,7 @@ for (const version of manifest) {
   activeDescription = description;
  });
 
- for (const resource of ['calendar', 'event', 'icsFeed']) {
+ for (const resource of ['calendar','event','icsFeed','availability','task']) {
   test(`n8n ${version.version}: ${resource} selectors stay independent of resource`, () => {
    const node = vue.ref({ name: 'Test', type: 'calDav', typeVersion: 1, parameters: { resource, operation: 'getAll' } });
    const scope = vue.effectScope();
@@ -115,7 +115,7 @@ for (const version of manifest) {
  }
 }
 
-for (const resource of ['calendar', 'event', 'icsFeed']) {
+for (const resource of ['calendar','event','icsFeed','availability','task']) {
  test(`workflow display helper: one credential notice for ${resource}`, () => {
   const description = new CalDav().description;
   const node = { typeVersion: 1 };

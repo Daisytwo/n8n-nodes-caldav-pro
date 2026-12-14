@@ -1,0 +1,103 @@
+{
+  "name": "CalDAV Pro · Tagesübersicht",
+  "active": false,
+  "nodes": [
+    {
+      "id": "bd74f0e9-261a-43c7-b791-5f4c19769048",
+      "name": "Jeden Morgen",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "06e0be6e-9494-4b84-ab57-3764846407bb",
+      "name": "Termine heute",
+      "type": "n8n-nodes-caldav-pro.calDav",
+      "typeVersion": 2,
+      "parameters": {
+        "resource": "event",
+        "operation": "getAll",
+        "calendar": "__ALL__",
+        "calendarError": "stop",
+        "timeRange": "today",
+        "returnAll": true,
+        "aggregate": true,
+        "outputProfile": "compact"
+      },
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "id": "a0b4f8f9-41b7-45c8-8dca-ecc115e525d2",
+      "name": "Tagesplan erstellen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const { events, complete } = $input.first().json;\nif (!complete) throw new Error('Unvollständiger Tagesplan');\nconst lines = events.map(e => (e.allDay ? 'Ganztägig' : e.startLocal) + ' · ' + (e.title || 'Termin') + ' (' + e.calendar + ')');\nreturn [{json: {text: lines.join('\\n') || 'Heute keine Termine', count: lines.length}}];"
+      },
+      "position": [
+        560,
+        0
+      ]
+    },
+    {
+      "id": "9e0408b5-43aa-4870-bcfc-d146ac0b834d",
+      "name": "Einrichtung",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Tagesübersicht\nCalDAV-Zugang eintragen. Das Ergebnisfeld text kann an eine Nachrichten-Node angeschlossen werden. Der Zeitplan wird erst nach Veröffentlichung aktiv.",
+        "width": 650,
+        "height": 150,
+        "color": 5
+      },
+      "position": [
+        -45,
+        -240
+      ]
+    }
+  ],
+  "connections": {
+    "Jeden Morgen": {
+      "main": [
+        [
+          {
+            "node": "Termine heute",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Termine heute": {
+      "main": [
+        [
+          {
+            "node": "Tagesplan erstellen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Berlin"
+  }
+}

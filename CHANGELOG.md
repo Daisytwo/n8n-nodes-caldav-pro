@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.1.0-rc.1] - 2026-12-14
+
+### Added
+
+- Availability checks, conflicts, merged busy periods and local working-hour slots.
+- CalDAV Trigger with change tracking, ETag fallback and start/end reminders.
+- UID-based upsert and duplicate handling, occurrence moves, copies, ICS transfer, linked attachments, attendee responses and task operations.
+- Relative ranges, selected calendars, concurrent queries, compact output, readback and dry runs.
+- Six n8n examples, German documentation and integration tests for Nextcloud and Radicale.
+
+### Changed
+
+- Node version 2 warns on partial queries. Version 1 retains skip behavior. All-failed queries raise an error for both.
+- Moving recurring events requires a scope. URL-only writes now return the stored UID.
+- Request, discovery, recurrence, time and action code now live in separate modules.
+
 ## [3.5.2]
 
 ### Security

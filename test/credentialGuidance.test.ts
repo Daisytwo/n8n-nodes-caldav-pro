@@ -8,7 +8,7 @@ import { CalDav } from '../nodes/CalDav/CalDav.node';
  * two resources at once, or that gated the credentials again, would undo that.
  */
 describe('resource-specific credential guidance', () => {
-	const resources = ['calendar', 'event', 'icsFeed'];
+	const resources = ['calendar', 'event', 'icsFeed','availability','task'];
 
 	it.each(resources)('shows exactly one relevant notice for %s', (resource) => {
 		const notices = new CalDav().description.properties.filter(

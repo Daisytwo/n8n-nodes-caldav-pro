@@ -400,16 +400,9 @@ describe('All Calendars', () => {
 		expect(items.map((e) => e.summary)).toEqual(['Home item']);
 	});
 
-	it('skips every calendar when they all reject, rather than failing', async () => {
-		// Fanning out is best-effort by design: a read-only feed or a schedule
-		// inbox in the home set must not take the whole run down.
-		const { items } = await run({
-			params: allParams,
-			events: spread,
-			reportFails: [WORK, HOME],
-		});
-		expect(items).toEqual([]);
-	});
+ it('fails when every calendar rejects the query', async () => {
+ await expect(run({params:allParams,events:spread,reportFails:[WORK,HOME]})).rejects.toThrow('All calendar queries failed');
+ });
 });
 
 describe('a failing REPORT on the chosen calendar', () => {

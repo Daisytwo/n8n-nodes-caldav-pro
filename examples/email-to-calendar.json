@@ -1,0 +1,98 @@
+{
+  "name": "CalDAV Pro · ICS-Anhang aus einer E-Mail",
+  "active": false,
+  "nodes": [
+    {
+      "id": "c88160e0-479c-441e-9111-5b890d9d0de5",
+      "name": "Testpostfach",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.2,
+      "parameters": {
+        "format": "resolved",
+        "postProcessAction": "nothing",
+        "mailbox": "INBOX",
+        "dataPropertyAttachmentsPrefixName": "attachment_",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "71c585a7-11df-4164-a4ea-d891d04c4b03",
+      "name": "Kalenderdateien lesen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const out=[];\nfor (const [i,item] of $input.all().entries()) {\n for (const [key,file] of Object.entries(item.binary || {})) {\n  if (!file.fileName?.toLowerCase().endsWith('.ics')) continue;\n  const bytes=await this.helpers.getBinaryDataBuffer(i,key);\n  if (bytes.length > 2000000) throw new Error('Anhang zu groß');\n  out.push({json:{ics:bytes.toString('utf8')},pairedItem:{item:i}});\n }\n}\nreturn out;"
+      },
+      "position": [
+        275,
+        0
+      ]
+    },
+    {
+      "id": "2e27094a-f921-4ff0-8d2a-9711491648eb",
+      "name": "Import prüfen",
+      "type": "n8n-nodes-caldav-pro.calDav",
+      "typeVersion": 2,
+      "parameters": {
+        "resource": "event",
+        "operation": "import",
+        "calendar": "__DEFAULT__",
+        "ics": "={{ $json.ics }}",
+        "duplicateHandling": "return",
+        "dryRun": true
+      },
+      "position": [
+        550,
+        0
+      ]
+    },
+    {
+      "id": "a73c2675-0ab2-42eb-82a3-555fbfdc5bd5",
+      "name": "Einrichtung",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## ICS-Anhang aus einer E-Mail\nIMAP-Testpostfach und CalDAV-Standardkalender wählen. Nur einzelne Kalenderobjekte ohne METHOD. Vorschau aktiv. Vor echten Importen Absender prüfen und Wiederholungen im Postfach berücksichtigen.",
+        "width": 650,
+        "height": 150,
+        "color": 5
+      },
+      "position": [
+        -45,
+        -240
+      ]
+    }
+  ],
+  "connections": {
+    "Testpostfach": {
+      "main": [
+        [
+          {
+            "node": "Kalenderdateien lesen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kalenderdateien lesen": {
+      "main": [
+        [
+          {
+            "node": "Import prüfen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Berlin"
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "name": "CalDAV Pro · Erinnerung vor einem Termin",
+  "active": false,
+  "nodes": [
+    {
+      "id": "571e30fc-af32-4781-8b07-51d546d81e75",
+      "name": "In 30 Minuten",
+      "type": "n8n-nodes-caldav-pro.calDavTrigger",
+      "typeVersion": 1,
+      "parameters": {
+        "calendar": "",
+        "triggerOn": "starts",
+        "minutesBefore": 30,
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "71b79562-bab1-4a0d-bb6f-7179eb5fc7b5",
+      "name": "Erinnerung vorbereiten",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:e})=>({json:{text:(e.summary || 'Termin') + ' · ' + e.startLocal, uid:e.uid, recurrenceId:e.recurrenceId}}));"
+      },
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "id": "6fadbb5c-76ef-4340-9422-803219ec0cf8",
+      "name": "Einrichtung",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Erinnerung vor einem Termin\nIm Trigger Kalender auswählen. Die Nachricht wird vorbereitet. Für den Versand eine eigene Nachrichten-Node verbinden.",
+        "width": 650,
+        "height": 150,
+        "color": 5
+      },
+      "position": [
+        -45,
+        -240
+      ]
+    }
+  ],
+  "connections": {
+    "In 30 Minuten": {
+      "main": [
+        [
+          {
+            "node": "Erinnerung vorbereiten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Berlin"
+  }
+}

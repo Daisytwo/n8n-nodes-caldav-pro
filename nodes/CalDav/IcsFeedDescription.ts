@@ -130,6 +130,7 @@ export const icsFeedFields: INodeProperties[] = [
 			show: {
 				resource: ['icsFeed'],
 				operation: ['getAll', 'search'],
+				timeRange: ['custom'],
 			},
 		},
 	},
@@ -145,6 +146,7 @@ export const icsFeedFields: INodeProperties[] = [
 			show: {
 				resource: ['icsFeed'],
 				operation: ['getAll', 'search'],
+				timeRange: ['custom'],
 			},
 		},
 	},
