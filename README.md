@@ -36,6 +36,20 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 | -------- | ----------------------------------------- | --------------------------------------------------- |
 | Calendar | Get Many                                                        | Lists every calendar available to the user                          |
 | Event    | Create · Get · Get Many · Get Next · Search · Update · Move · Delete | Full CRUD, cross-calendar reads, and recurrence expansion       |
+| Event    | Preview Invitation · Apply Invitation | Review an ICS change and apply the approved revision |
+
+### Review an IMAP invitation
+
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with **CalDAV Pro 3.6.0** and IMAP AI **1.0.0-rc.1** or later. These versions can be installed from the respective GitHub Actions package artifacts.
+
+1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
+2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.
+3. Review the action, the organizer, changes and dates. The organizer field is a claim in the invitation. Verify it independently. Pass the original ICS and review ID to **Apply Invitation** and map **Approved** to a trusted human decision. Keep this decision outside AI tools. The review ID detects changed input and calendar state. It cannot authenticate the reviewer.
+4. Approval causes a fresh check. A changed preview needs a new review. Writes use `If-None-Match` on create and `If-Match` on update or delete. A whole-series change requires **Entire Series**. Removing a resource requires **Allow Delete**. Conflicts block writes unless **Allow Conflicts** is explicitly set. Separate calendars cannot be updated in one transaction.
+
+**Scope.** The node stores personal copies, omitting attendees and incoming alarms. It sends no scheduling replies. Only copies marked by this integration with a matching organizer can be updated or removed. Newer SEQUENCE wins. At an equal sequence a newer DTSTAMP can replace a request. Cancellation of one occurrence produces an EXDATE. After an approved deletion, successful active executions remember the cancelled sequence for 366 days in workflow static data.
+
+**Limits.** Supply a single UID, a mailto organizer and REQUEST, PUBLISH or CANCEL in an ICS file of at most 2 MiB and 250 VEVENTs. Daily, weekly, monthly and yearly series are checked for 366 days starting at the first event or today (UTC), whichever is later. Single exceptions are checked at their new times. Conflicts use calendar-query results, ignore transparent and cancelled events, and treat end times as exclusive. Set the workflow time zone for all-day or floating times. Review high-frequency rules, THISANDFUTURE changes, series changes that would orphan exceptions and unmatched calendars manually. No free/busy service or attendee availability lookup is involved.
 
 ### Event output format
 
@@ -295,7 +309,7 @@ not against a live server.
 3. **No attachments** (VEVENT ATTACH property).
 4. **No scheduling / RSVP** — attendees are written as ATTENDEE lines, but no server-side `METHOD:REQUEST` invitation email is triggered.
 5. **A recurring series lives in one resource** — every occurrence shares one UID and one URL. Delete and Update therefore refuse to touch a recurring event unless you say which: set **Occurrence** to a `recurrenceId` for a single date, or **Entire Series** for all of them.
-6. **No `VTIMEZONE` is written** — events are stored with a `TZID` parameter but without the matching `VTIMEZONE` component. Clients resolve IANA identifiers from their own database, so this works in practice, but it is not strictly RFC 5545 compliant.
+6. **Regular Create omits `VTIMEZONE`** — events are stored with a `TZID` parameter but without the matching `VTIMEZONE` component. Clients resolve IANA identifiers from their own database, so this works in practice, but it is not strictly RFC 5545 compliant.
 
 ## Built with AI
 

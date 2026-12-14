@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### 3.6.0 candidate
+
+- Preview invitations across visible calendars, check overlapping slots and distinguish local copies from unrelated events.
+- Apply reviewed changes with conditional writes and distinct permissions for deletion, conflicts and whole series.
+- Handle detached occurrences, individual cancellations and old messages. The IMAP AI workflow supplies grouped ICS.
+- Attach the installable tarball to successful package builds.
+
 ## [3.5.2]
 
 ### Security
