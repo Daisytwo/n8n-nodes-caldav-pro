@@ -1,4 +1,9 @@
-import type { IDataObject, IExecuteFunctions, IHttpRequestOptions, ILoadOptionsFunctions } from 'n8n-workflow';
+import type {
+	IDataObject,
+	IExecuteFunctions,
+	IHttpRequestOptions,
+	ILoadOptionsFunctions,
+} from 'n8n-workflow';
 // ical.js is a CommonJS module; default import works under esModuleInterop.
 import ICAL from 'ical.js';
 
@@ -88,7 +93,7 @@ export function assertSafeFeedUrl(input: string, subject = 'The Feed URL'): stri
 	const trimmed = String(input ?? '').trim();
 	if (!trimmed) {
 		throw feedError(
-			'No Feed URL is configured. Open the ICS Feed credential and paste the calendar\'s subscription link.',
+			"No Feed URL is configured. Open the ICS Feed credential and paste the calendar's subscription link.",
 		);
 	}
 
@@ -99,9 +104,7 @@ export function assertSafeFeedUrl(input: string, subject = 'The Feed URL'): stri
 	const candidate = trimmed.replace(/^webcals?:\/\//i, 'https://');
 
 	if (!/^https:\/\//i.test(candidate)) {
-		throw feedError(
-			`${subject} must be an HTTPS or webcal address. Other schemes are refused.`,
-		);
+		throw feedError(`${subject} must be an HTTPS or webcal address. Other schemes are refused.`);
 	}
 
 	let url: URL;
@@ -214,7 +217,7 @@ async function fetchIcsFeedUncached(this: FeedCtx, startUrl: string): Promise<st
 		if (!/BEGIN:VCALENDAR/i.test(text)) {
 			throw feedError(
 				'The feed did not return an iCalendar document — no BEGIN:VCALENDAR in the response. ' +
-					'If the address opens a web page in a browser, copy the calendar\'s subscription (ICS) link instead.',
+					"If the address opens a web page in a browser, copy the calendar's subscription (ICS) link instead.",
 			);
 		}
 		return text;
@@ -292,7 +295,7 @@ function transportReason(error: unknown): string {
 		return 'the connection to the feed server failed';
 	}
 	if (/^(CERT_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_|ERR_TLS)/.test(code)) {
-		return 'the feed server\'s TLS certificate was rejected';
+		return "the feed server's TLS certificate was rejected";
 	}
 	return 'the request did not complete';
 }
@@ -415,7 +418,14 @@ export function expandIcsFeed(
 	for (const object of splitFeedObjects(body)) {
 		// The URL is deliberately empty: a feed event has no addressable resource,
 		// and the feed's own URL must never reach an output field.
-		for (const event of expandCalendarObject(object, '', undefined, rangeStart, rangeEnd, localZone)) {
+		for (const event of expandCalendarObject(
+			object,
+			'',
+			undefined,
+			rangeStart,
+			rangeEnd,
+			localZone,
+		)) {
 			if (eventInWindow(event, rangeStart, rangeEnd)) events.push(event);
 		}
 	}

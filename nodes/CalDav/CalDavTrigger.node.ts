@@ -131,6 +131,7 @@ export class CalDavTrigger implements INodeType {
 				to,
 				zone,
 				true,
+				(resource) => this.logger?.warn?.('Skipping invalid calendar object: ' + resource),
 			)) {
 				if (event.status?.toUpperCase() === 'CANCELLED') continue;
 				const date = mode === 'starts' ? event.start : event.end;

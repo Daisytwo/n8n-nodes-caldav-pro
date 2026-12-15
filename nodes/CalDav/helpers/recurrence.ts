@@ -42,6 +42,23 @@ function startTzid(vevent: any): string | undefined {
 	return vevent.getFirstProperty('dtstart')?.getParameter('tzid') as string | undefined;
 }
 
+function endTzid(vevent: any): string | undefined {
+	const end = vevent.getFirstProperty('dtend');
+	return end ? end.getParameter('tzid') : startTzid(vevent);
+}
+
+// ical.js treats IANA TZIDs without VTIMEZONE as floating. For a recurring
+// DTSTART/DTEND pair RFC 5545 uses the exact duration of the first instance.
+function occurrenceEnd(master: any, details: any) {
+	if (details.item.component !== master || details.startDate.isDate || !master.hasProperty('dtend'))
+		return details.endDate;
+	const initial = new ICAL.Event(master);
+	const zone = startTzid(master);
+	const duration =
+		+instantOf(initial.endDate, endTzid(master)) - +instantOf(initial.startDate, zone);
+	return ICAL.Time.fromJSDate(new Date(+instantOf(details.startDate, zone) + duration), true);
+}
+
 /**
  * Assemble one output record. `times` overrides the component's own DTSTART /
  * DTEND, which is how a single occurrence of a series reports its own slot
@@ -59,6 +76,7 @@ function toCalDavEvent(
 	const tzid = times?.tzid ?? startTzid(vevent);
 	const start = times?.start ?? event.startDate;
 	const end = times?.end ?? event.endDate;
+	const endZone = endTzid(vevent);
 	const rruleProp = vevent.getFirstProperty('rrule');
 	const reminders = readReminders(vevent);
 	return {
@@ -75,9 +93,9 @@ function toCalDavEvent(
 		description: event.description ?? undefined,
 		location: event.location ?? undefined,
 		start: start ? formatEventTime(start, tzid) : undefined,
-		end: end ? formatEventTime(end, tzid) : undefined,
+		end: end ? formatEventTime(end, endZone) : undefined,
 		startLocal: start ? formatLocalTime(start, tzid, localZone) : undefined,
-		endLocal: end ? formatLocalTime(end, tzid, localZone) : undefined,
+		endLocal: end ? formatLocalTime(end, endZone, localZone) : undefined,
 		allDay: start?.isDate ?? false,
 		timezone: tzid,
 		rrule: rruleProp ? rruleProp.getFirstValue()?.toString() : undefined,
@@ -223,7 +241,11 @@ export function patchOccurrence(raw: string, recurrenceId: string, patch: PatchE
 		override.removeAllProperties('dtstart');
 		override.removeAllProperties('dtend');
 		override.addProperty(dateLike('dtstart', dtstart, details.startDate, override));
-		override.addProperty(dateLike('dtend', dtstart, details.endDate, override));
+		if (!master.hasProperty('duration')) {
+			const end = occurrenceEnd(master, details);
+			if (end.zone === ICAL.Timezone.utcTimezone) override.addPropertyWithValue('dtend', end);
+			else override.addProperty(dateLike('dtend', dtstart, end, override));
+		}
 		comp.addSubcomponent(override);
 	}
 
@@ -339,7 +361,8 @@ export function expandCalendarObject(
 					if (inWindowZone(next, tzid) >= rangeEnd) break;
 					continue;
 				}
-				const endsAt = inWindowZone(details.endDate, actualZone);
+				const endDate = occurrenceEnd(master, details);
+				const endsAt = inWindowZone(endDate, endTzid(details.item.component));
 				// Keep occurrences that overlap the window, matching how the server
 				// selected the object in the first place.
 				if (endsAt.getTime() <= rangeStart.getTime()) continue;
@@ -351,7 +374,7 @@ export function expandCalendarObject(
 						url,
 						etag,
 						raw,
-						{ start: details.startDate, end: details.endDate, tzid: actualZone },
+						{ start: details.startDate, end: endDate, tzid: actualZone },
 						localZone,
 					),
 					recurrenceId,
@@ -372,7 +395,7 @@ export function expandCalendarObject(
 				const zone = startTzid(override);
 				if (
 					inWindowZone(actual.startDate, zone) < rangeEnd &&
-					inWindowZone(actual.endDate, zone) > rangeStart
+					inWindowZone(actual.endDate, endTzid(override)) > rangeStart
 				) {
 					out.push({
 						...toCalDavEvent(override, url, etag, raw, undefined, localZone),

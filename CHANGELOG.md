@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-15
+
+- Use the workflow time zone for event times and query bounds without an offset or a selected time zone. Read departure and arrival time zones independently.
+- Protect series with exceptions or additional dates from changes to the first start or recurrence rule. Require both time fields for a time zone or all-day change.
+- Match complete event UIDs and reset the calendar name filter between calendars.
+- Isolate unreadable resources in tolerant reads and trigger polling. Availability checks still stop on incomplete data.
+- Fetch changes in batches of up to 100 with calendar-multiget and fall back to individual reads when necessary.
+- Add regression tests, provider checks and formatting checks. Update fast-xml-parser.
+
 ## [4.1.0] - 2026-12-15
 
 - Release the calendar automation and invitation features tested in 4.1.0-rc.2. The node and trigger code is unchanged from that build.

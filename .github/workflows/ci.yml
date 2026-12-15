@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 # A newer push to the same branch makes an in-flight run pointless.
 concurrency:
@@ -45,6 +45,7 @@ jobs:
         run: npm run lint:selftest
 
       - run: npm run lint
+      - run: npm run format:check
 
       - run: npm test
 

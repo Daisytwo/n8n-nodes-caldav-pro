@@ -150,6 +150,7 @@ export function parseCalendarQueryResponse(
 	rangeEnd?: Date,
 	localZone?: string,
 	strict = false,
+	onInvalid?: (url: string) => void,
 ): CalDavEvent[] {
 	if (
 		strict &&
@@ -164,21 +165,29 @@ export function parseCalendarQueryResponse(
 			if (strict) throw new Error('Missing resource URL');
 			continue;
 		}
-		const ps = getFirstPropstat(r);
-		const prop = ps?.prop;
-		if (!prop || (strict && ps.status && !/ 2\d\d/.test(ps.status))) {
-			if (strict) throw new Error('Missing calendar properties');
-			continue;
-		}
-		const calData = prop['calendar-data'];
-		const raw = typeof calData === 'string' ? calData : calData?.['#text'];
-		if (!raw) {
-			if (strict) throw new Error('Missing event data');
-			continue;
-		}
-		const etag = etagValue(prop.getetag);
 		const url = absoluteUrl(href, serverUrl || calendarUrl, SERVER_HREF);
-		events.push(...expandCalendarObject(raw, url, etag, rangeStart, rangeEnd, localZone, strict));
+		try {
+			const ps = getFirstPropstat(r);
+			const prop = ps?.prop;
+			if (!prop || (strict && ps.status && !/ 2\d\d/.test(ps.status))) {
+				if (strict) throw new Error('Missing calendar properties');
+				continue;
+			}
+			const calData = prop['calendar-data'];
+			const raw = typeof calData === 'string' ? calData : calData?.['#text'];
+			if (!raw) {
+				if (strict) throw new Error('Missing event data');
+				continue;
+			}
+			const etag = etagValue(prop.getetag);
+			const records = expandCalendarObject(raw, url, etag, rangeStart, rangeEnd, localZone, strict);
+			if (strict && records.some((event) => !event.uid || !event.start || !event.end))
+				throw new Error('Incomplete event');
+			events.push(...records);
+		} catch (error) {
+			if (!onInvalid) throw error;
+			onInvalid(url);
+		}
 	}
 	return events;
 }

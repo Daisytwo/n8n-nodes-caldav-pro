@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-caldav-pro",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "n8n community node for CalDAV calendars (Infomaniak, NextCloud, iCloud, Fastmail). Usable as AI Agent tool.",
   "keywords": [
     "n8n-community-node-package",
@@ -20,12 +20,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Daisytwo/n8n-nodes-caldav-pro.git"
+    "url": "git+https://github.com/Daisytwo/n8n-nodes-caldav-pro.git"
   },
   "scripts": {
     "build": "tsc && node scripts/copy-icons.mjs",
     "dev": "tsc --watch",
     "format": "prettier nodes credentials --write",
+    "format:check": "prettier nodes credentials --check",
     "lint": "eslint nodes credentials",
     "lintfix": "eslint nodes credentials --fix",
     "lint:selftest": "node scripts/lint-selftest.mjs",
@@ -51,7 +52,7 @@
     ]
   },
   "dependencies": {
-    "fast-xml-parser": "^5.10.1",
+    "fast-xml-parser": "^5.12.1",
     "ical.js": "^2.1.0"
   },
   "peerDependencies": {

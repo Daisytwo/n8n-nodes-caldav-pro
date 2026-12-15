@@ -1,0 +1,83 @@
+name: Main checks and npm release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+  providers:
+    uses: ./.github/workflows/providers.yml
+
+  publish:
+    needs: [checks, providers]
+    if: >-
+      github.repository == 'Daisytwo/n8n-nodes-caldav-pro' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release CalDAV Pro '))
+    runs-on: ubuntu-latest
+    concurrency: caldav-pro-npm
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - name: Verify stable version and release commit
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(node -p "require('./package.json').name")" = n8n-nodes-caldav-pro
+          version="$(node -p "require('./package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git log -1 --format=%s)" = "Release CalDAV Pro $version"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v7
+        with:
+          name: caldav-pro-npm-package
+      - name: Publish the tested tarball using npm trusted publishing
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tarball="n8n-nodes-caldav-pro-$VERSION.tgz"
+          test "$(tar -xOf "$tarball" package/package.json | jq -r '.name+"@"+.version')" = "n8n-nodes-caldav-pro@$VERSION"
+          npm publish "./$tarball" --provenance --access public --tag latest
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: caldav-pro-npm-package
+      - name: Tag the published commit and attach the npm package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          test "$(git rev-list -1 "$tag")" = "$GITHUB_SHA"
+          gh release create "$tag" "n8n-nodes-caldav-pro-$VERSION.tgz" --verify-tag --generate-notes --title "CalDAV Pro $VERSION"

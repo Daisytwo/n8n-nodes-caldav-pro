@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { NodeOperationError, type IExecuteFunctions, type IDataObject } from 'n8n-workflow';
 import {
+	hasExplicitOffset,
 	buildICalEvent,
 	davRequest,
 	etagValue,
@@ -35,7 +36,11 @@ function fields(ctx: IExecuteFunctions, i: number) {
 		end: end || undefined,
 		description: extra.description as string | undefined,
 		location: extra.location as string | undefined,
-		timezone: extra.timezone as string | undefined,
+		timezone:
+			String(extra.timezone ?? '').trim() ||
+			(start && end && (!hasExplicitOffset(start) || !hasExplicitOffset(end))
+				? ctx.getTimezone()
+				: undefined),
 		allDay: extra.allDay as boolean | undefined,
 		rrule: extra.rrule as string | undefined,
 		attendees: (extra.attendees as IDataObject)?.attendee as BuildEventInput['attendees'],

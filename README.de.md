@@ -2,7 +2,11 @@
 
 Mit CalDAV Pro kannst du Termine und Aufgaben verwalten, freie Zeiten über mehrere Kalender suchen und Workflows bei Änderungen starten. Für Kalenderabos gibt es eine eigene, schreibgeschützte ICS-Ressource.
 
-**Version 4.1.0** behält für bestehende Workflows die Vorgaben der Node-Version 1 bei. Neue Nodes verwenden Version 2 und warnen, wenn einzelne Kalender bei einer Abfrage ausfallen. Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
+Prüfe vor dem Update die **Zeitzone des Workflows**. Sie gilt für Uhrzeiten ohne UTC-Offset und ohne eigene Zeitzone. So entspricht 14 Uhr in Berlin im Juli 12 Uhr UTC. Gib beim Ändern der Zeitzone oder des Ganztagsstatus Start und Ende an. Beim Lesen eines Flugtermins können Abflug und Ankunft in verschiedenen Zeitzonen liegen.
+
+Enthält eine Serie Ausnahmen oder zusätzliche Termine, blockiert die Node Änderungen an Serienbeginn und Wiederholungsregel. Ändere einen einzelnen Termin oder gleiche zuerst die Ausnahmen ab. Den Titel der Serie kannst du weiterhin ändern.
+
+**Version 4.2.0** behält für bestehende Workflows die Vorgaben der Node-Version 1 bei. Neue Nodes verwenden Version 2 und warnen, wenn einzelne Kalender bei einer Abfrage ausfallen. Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
 
 ## Installation
 
@@ -13,7 +17,7 @@ Wenn du das Paket auf einer selbst gehosteten Instanz manuell installierst, verw
 ```bash
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install --omit=dev n8n-nodes-caldav-pro@4.1.0
+npm install --omit=dev n8n-nodes-caldav-pro@4.2.0
 ```
 
 Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit **Dry Run** in einem Testkalender aus.
@@ -41,7 +45,7 @@ Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit 
 
 ## Kalendereinladungen aus IMAP prüfen
 
-Installiere **CalDAV Pro 4.1.0** über npm. Für **IMAP AI** ab Version **1.0.0-rc.1** verwende das Paket aus [GitHub Actions](https://github.com/Daisytwo/n8n-nodes-imap-ai/actions). Das gleichnamige IMAP-Paket auf npm gehört zu einem anderen Projekt.
+Installiere [CalDAV Pro 4.2.0](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.1](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
 
 1. Importiere die [IMAP-Vorlage](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) in einer Testinstanz. Richte IMAP, CalDAV und SMTP ein. Verwende feste eigene Adressen für die Freigabe. Wähle für beide Kalenderschritte denselben Zugang und Zielkalender.
 2. **Prepare CalDAV Sync** gruppiert die Einladung und ihre Serienausnahmen nach UID. **Event → Preview Invitation** prüft alle sichtbaren Kalender. Du siehst Änderungen, Überschneidungen und die bisherige Version. Bei unvollständigen Abfragen wird nichts geschrieben.
@@ -74,6 +78,8 @@ Puffer erweitern belegte Zeiten vor und nach jedem Termin. Abgesagte Termine wer
 ## Trigger einrichten
 
 Wähle einen Kalender und das gewünschte Ereignis. Der erste reguläre Durchlauf speichert den Ausgangszustand. **Emit Existing Events** kann vorhandene Termine als neu melden. Im manuellen Test zeigt der Trigger eine Vorschau. Die Vorschau verändert den gespeicherten Stand nicht.
+
+Der Trigger ruft bis zu 100 Änderungen pro Anfrage ab. Fehlen Daten oder unterstützt der Server diese Sammelabfrage nicht, lädt die Node Termine einzeln. Bei einem unlesbaren Eintrag protokolliert sie eine Warnung und prüft ihn bei einer Änderung des ETags erneut.
 
 Für **Event Starts Soon** und **Event Ends Soon** sollte das Abfrageintervall kürzer als der Vorlauf sein. Die Node unterscheidet Wiederholungen anhand ihrer ursprünglichen Kennung. Ein längerer Ausfall kann eine Erinnerung verhindern. Änderungen an einer Serie werden auf Ebene der Kalenderdatei gemeldet. Die Triggerzustände werden pro Node im Workflow gespeichert.
 

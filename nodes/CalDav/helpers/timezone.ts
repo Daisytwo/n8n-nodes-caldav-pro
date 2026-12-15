@@ -130,6 +130,8 @@ export function instantOf(time: any, tzid?: string): Date {
 	if (time.isDate) {
 		return new Date(Date.UTC(time.year, time.month - 1, time.day));
 	}
+	// A Z value already identifies an instant, even in a series with a local DTSTART.
+	if (time.zone === ICAL.Timezone.utcTimezone) return time.toJSDate();
 	if (tzid && isKnownZone(tzid)) {
 		return wallClockToInstant(
 			{
@@ -249,7 +251,7 @@ function allDayTime(iso: string, field: string, tz?: string): any {
 }
 
 /** Does the string state its offset, either "Z" or "+02:00"? */
-function hasExplicitOffset(iso: string): boolean {
+export function hasExplicitOffset(iso: string): boolean {
 	return /(?:Z|[+-]\d{2}:?\d{2})\s*$/i.test(iso);
 }
 
@@ -265,6 +267,20 @@ function naiveParts(iso: string): WallClock | null {
 		minute: +m[5],
 		second: m[6] ? +m[6] : 0,
 	};
+}
+
+// n8n expressions can supply an ISO wall clock without a UTC offset.
+export function workflowDate(value: string, zone: string): Date {
+	if (typeof value !== 'string' || hasExplicitOffset(value)) return new Date(value);
+	const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/.exec(
+		value.trim(),
+	);
+	if (!match) return new Date(NaN);
+	const iso = match[1] + 'T' + (match[2] || '00:00') + ':' + (match[3] || '00');
+	if (Number.isNaN(Date.parse(iso + 'Z'))) return new Date(NaN);
+	const result = wallClockToInstant(naiveParts(iso)!, zone || 'UTC');
+	result.setUTCMilliseconds(Number((match[4] || '').padEnd(3, '0').slice(0, 3)));
+	return result;
 }
 
 function timedTime(iso: string, field: string, tz?: string): any {

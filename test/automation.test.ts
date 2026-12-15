@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { CalDav } from '../nodes/CalDav/CalDav.node';
 import { CalDavTrigger } from '../nodes/CalDav/CalDavTrigger.node';
-import { buildICalEvent, parseICalEvent } from '../nodes/CalDav/GenericFunctions';
+import {
+	buildICalEvent,
+	parseICalEvent,
+	discoverCalendars,
+} from '../nodes/CalDav/GenericFunctions';
 import { relativeWindow } from '../nodes/CalDav/helpers/window';
 import { changes } from '../nodes/CalDav/transport/changes';
 import { NodeHelpers } from 'n8n-workflow';
@@ -437,5 +441,226 @@ describe('additional regression cases', () => {
 			'already exists',
 		);
 		expect(f.req.mock.calls.map(([, o]) => o.method)).toEqual(['GET', 'PUT']);
+	});
+});
+
+describe('calendar correctness across providers', () => {
+	const trip = [
+		'BEGIN:VCALENDAR',
+		'VERSION:2.0',
+		'BEGIN:VEVENT',
+		'UID:flight',
+		'DTSTART;TZID=Europe/Berlin:20270324T100000',
+		'DTEND;TZID=America/New_York:20270324T130000',
+		'SUMMARY:Flight',
+		'END:VEVENT',
+		'END:VCALENDAR',
+		'',
+	].join('\r\n');
+	const late = { timeMin: '2027-03-24T14:00:00Z', timeMax: '2027-03-24T15:00:00Z' };
+	it.each([
+		trip,
+		trip.replace(';TZID=America/New_York:20270324T130000', ':20270324T170000Z'),
+		trip.replace('SUMMARY:', 'RRULE:FREQ=DAILY;COUNT=2\r\nSUMMARY:'),
+	])('keeps the correct arrival instant %#', async (data) => {
+		const f = fixture({ [eventUrl]: data });
+		const [event] = await f.run('getAll', late);
+		expect(event.end).toBe('2027-03-24T17:00:00.000Z');
+		if (data.includes('New_York')) expect(event.endLocal).toBe('2027-03-24T13:00:00-04:00');
+		expect((await f.run('check', { resource: 'availability', ...late }))[0].available).toBe(false);
+	});
+	it('handles a flight across the date line', async () => {
+		const data = trip
+			.replace('Europe/Berlin', 'Asia/Tokyo')
+			.replace('America/New_York:20270324T130000', 'America/Los_Angeles:20270324T080000');
+		const f = fixture({ [eventUrl]: data });
+		expect((await f.run('check', { resource: 'availability', ...late }))[0].available).toBe(false);
+	});
+	it('applies the workflow timezone to wall clocks and both query bounds', async () => {
+		const f = fixture({});
+		const [item] = await f.run('create', {
+			summary: 'Summer',
+			start: '2027-07-20T14:00:00',
+			end: '2027-07-20T15:00:00',
+			returnFullEvent: true,
+		});
+		expect(item.start).toBe('2027-07-20T12:00:00.000Z');
+		await f.run('getAll', { timeMin: '2027-07-20T14:00:00', timeMax: '2027-07-20T15:00:00' });
+		expect(f.req.mock.calls.at(-1)![1].body).toContain(
+			'start="20270720T120000Z" end="20270720T130000Z"',
+		);
+	});
+	it('protects cancelled instances while allowing title edits', async () => {
+		const data = series.replace(
+			'END:VEVENT',
+			'EXDATE;TZID=Europe/Berlin:20270329T090000\r\nEND:VEVENT',
+		);
+		const f = fixture({ [eventUrl]: data });
+		const scope = { eventUrl, entireSeries: true };
+		await expect(
+			f.run('update', { ...scope, start: '2027-03-22T10:00:00', end: '2027-03-22T11:00:00' }),
+		).rejects.toThrow(/exceptions/);
+		await expect(
+			f.run('update', { ...scope, additionalFields: { rrule: 'FREQ=DAILY;COUNT=4' } }),
+		).rejects.toThrow(/exceptions/);
+		expect(f.writes).toHaveLength(0);
+		await f.run('update', { ...scope, summary: 'Updated' });
+		expect(f.store[eventUrl]).toContain('EXDATE;TZID=Europe/Berlin:20270329T090000');
+	});
+	it('protects detached overrides from a series shift', async () => {
+		const f = fixture({ [eventUrl]: series });
+		await f.run('update', { eventUrl, recurrenceId: slot, summary: 'Moved' });
+		await expect(
+			f.run('update', {
+				eventUrl,
+				entireSeries: true,
+				start: '2027-03-22T10:00:00',
+				end: '2027-03-22T11:00:00',
+			}),
+		).rejects.toThrow(/exceptions/);
+		expect(f.writes).toHaveLength(1);
+	});
+	it.each([{ timezone: 'Asia/Tokyo' }, { allDay: true }])(
+		'rejects a date option without dates %#',
+		async (additionalFields) => {
+			const f = fixture();
+			await expect(f.run('update', { eventUrl, additionalFields })).rejects.toThrow(
+				/Start and End/,
+			);
+			expect(f.writes).toHaveLength(0);
+		},
+	);
+	it('checks exact UIDs after a partial text match', async () => {
+		const f = fixture({
+			[eventUrl]: raw.replace('UID:e', 'UID:team-meeting-old'),
+			[calendar + 'm.ics']: raw.replace('UID:e', 'UID:meeting'),
+		});
+		expect((await f.run('get', { uid: 'meeting' }))[0].uid).toBe('meeting');
+		await expect(f.run('get', { uid: 'meet' })).rejects.toThrow();
+	});
+	const badUrl = calendar + 'bad.ics';
+	const bad = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR';
+	it('isolates bad resources in listings and fails closed for availability', async () => {
+		const f = fixture({ [badUrl]: bad, [eventUrl]: raw });
+		const [out] = await f.run('getAll', { calendarError: 'warn', aggregate: true });
+		expect(out).toMatchObject({
+			complete: false,
+			calendarsFailed: 0,
+			warnings: [{ url: badUrl, code: 'INVALID_CALENDAR_OBJECT' }],
+		});
+		expect(out.events).toHaveLength(1);
+		await expect(f.run('check', { resource: 'availability' })).rejects.toThrow();
+		await expect(f.run('getAll', { calendarError: 'stop' })).rejects.toThrow();
+	});
+	it('keeps the previous UID for a broken resource until a repair arrives', async () => {
+		const f = fixture({ [badUrl]: bad, [eventUrl]: raw });
+		const warn = vi.fn();
+		const ctx = { ...f.ctx, logger: { warn } } as any;
+		const first = await changes(ctx, calendar, {
+			entries: { [badUrl]: { etag: 'old', uid: 'known' } },
+		});
+		expect(first.output.map((x) => x.change)).toEqual(['created']);
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining(badUrl));
+		expect(first.snapshot.entries[badUrl].uid).toBe('known');
+		f.store[badUrl] = raw.replace('UID:e', 'UID:known');
+		const original = f.req.getMockImplementation()!;
+		f.req.mockImplementation(async (n, o) => {
+			const response = await original(n, o);
+			response.body = response.body.replace('"t"', '"new"');
+			return response;
+		});
+		expect((await changes(ctx, calendar, first.snapshot)).output).toMatchObject([
+			{ change: 'updated', uid: 'known' },
+		]);
+	});
+	it('uses a sync report and three multigets for 300 new events', async () => {
+		const f = fixture({});
+		const urls = Array.from({ length: 300 }, (_, i) => '/a/' + i + '.ics');
+		const row = (href: string, data = '') =>
+			'<d:response><d:href>' +
+			href +
+			'</d:href><d:propstat><d:prop><d:getetag>"t"</d:getetag>' +
+			data +
+			'</d:prop></d:propstat></d:response>';
+		f.req.mockImplementation(async (_, o) => {
+			if (o.body.includes('sync-collection'))
+				return ok(
+					wrap(urls.map((url) => row(url)).join('') + '<d:sync-token>token</d:sync-token>'),
+				);
+			expect(o.body).toContain('calendar-multiget');
+			const batch = urls.filter((url) => o.body.includes('<d:href>' + url + '</d:href>'));
+			expect(batch).toHaveLength(100);
+			return ok(
+				wrap(
+					batch
+						.map((url) =>
+							row(
+								url,
+								'<c:calendar-data><![CDATA[' +
+									raw.replace('UID:e', 'UID:' + url) +
+									']]></c:calendar-data>',
+							),
+						)
+						.join(''),
+				),
+			);
+		});
+		const { output } = await changes(f.ctx as any, calendar, undefined, true);
+		expect(new Set(output.map((x) => x.uid)).size).toBe(300);
+		expect(f.req).toHaveBeenCalledTimes(4);
+	});
+	it('falls back to individual GETs if multiget is unavailable', async () => {
+		const f = fixture({ [eventUrl]: raw, [badUrl]: trip });
+		const original = f.req.getMockImplementation()!;
+		f.req.mockImplementation(async (n, o) =>
+			o.body?.includes('calendar-multiget') ? ok('', 405) : original(n, o),
+		);
+		expect((await changes(f.ctx as any, calendar, undefined, true)).output).toHaveLength(2);
+		expect(f.req.mock.calls.filter(([, o]) => o.method === 'GET')).toHaveLength(2);
+	});
+	it('resets the global regex for each calendar', async () => {
+		const f = fixture();
+		const row = (url: string, p: string) =>
+			'<d:response><d:href>' +
+			url +
+			'</d:href><d:propstat><d:prop>' +
+			p +
+			'</d:prop></d:propstat></d:response>';
+		f.req.mockImplementation(async (_, o) =>
+			ok(
+				wrap(
+					o.body.includes('current-user-principal')
+						? row(
+								'/',
+								'<d:current-user-principal><d:href>/home/</d:href></d:current-user-principal>',
+							)
+						: o.body.includes('calendar-home-set')
+							? row(
+									'/home/',
+									'<c:calendar-home-set><d:href>/home/cal/</d:href></c:calendar-home-set>',
+								)
+							: ['Holiday 1', 'Holiday 2', 'Work']
+									.map((name, i) =>
+										row(
+											'/home/cal/' + i + '/',
+											'<d:displayname>' +
+												name +
+												'</d:displayname><d:resourcetype><c:calendar/></d:resourcetype>',
+										),
+									)
+									.join(''),
+				),
+			),
+		);
+		const ctx = {
+			...f.ctx,
+			getCredentials: async () => ({
+				...(await f.ctx.getCredentials()),
+				calendarBlockList: '/holiday/gi',
+			}),
+		};
+		expect(
+			(await discoverCalendars.call(ctx as any, server, 'demo')).map((c) => c.displayName),
+		).toEqual(['Work']);
 	});
 });

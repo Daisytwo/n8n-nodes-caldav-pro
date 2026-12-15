@@ -103,6 +103,7 @@ export async function query(
 	const work = [...targets];
 	const rows: Entry[][] = [];
 	const warnings: IDataObject[] = [];
+	let failures = 0;
 	let cursor = 0;
 	async function worker() {
 		while (cursor < work.length) {
@@ -118,20 +119,29 @@ export async function query(
 					end,
 					zone,
 					true,
+					availability || policy === 'stop'
+						? undefined
+						: (resource) => {
+								ctx.logger?.warn?.('Skipping invalid calendar object: ' + resource);
+								warnings.push({
+									calendar: name || url,
+									url: resource,
+									code: 'INVALID_CALENDAR_OBJECT',
+								});
+							},
 				);
-				if (availability && events.some((e) => !e.start || !e.end))
-					throw new Error('Incomplete event');
 				rows[index] = events
 					.filter((e) => !accept || accept(e))
 					.map((e) => ({ ...e, calendarName: name || undefined, calendarUrl: url }));
 			} catch (error) {
 				if (policy === 'stop' || (!all && work.length === 1)) throw error;
+				failures++;
 				warnings.push({ calendar: name || url, code: 'CALENDAR_READ_FAILED' });
 			}
 		}
 	}
 	await Promise.all(Array.from({ length: Math.min(concurrency, work.length) }, worker));
-	if (warnings.length === work.length)
+	if (failures === work.length)
 		throw new NodeOperationError(
 			ctx.getNode(),
 			'All calendar queries failed. Availability is unknown.',
@@ -141,8 +151,8 @@ export async function query(
 	const meta = {
 		complete: !warnings.length,
 		calendarsRequested: work.length,
-		calendarsSucceeded: work.length - warnings.length,
-		calendarsFailed: warnings.length,
+		calendarsSucceeded: work.length - failures,
+		calendarsFailed: failures,
 		warnings,
 	};
 	const events = rows.flat().sort((a, b) => String(a.start).localeCompare(String(b.start)));

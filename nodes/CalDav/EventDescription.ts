@@ -388,7 +388,7 @@ export const eventFields: INodeProperties[] = [
 				type: 'boolean',
 				default: false,
 				description:
-					'Whether the event spans full days (no time component). If true, only the calendar date part of Start/End is used and the time and timezone are ignored. A one-day event needs Start and End on the same day. On Update, omit this field to keep the event as it is stored.',
+					'Whether the event spans full days (no time component). If true, only the calendar date part of Start/End is used and the time and timezone are ignored. A one-day event needs Start and End on the same day. On Update, provide Start and End when changing this setting.',
 			},
 			{
 				displayName: 'Attachment URLs',
@@ -503,7 +503,7 @@ export const eventFields: INodeProperties[] = [
 				default: '',
 				placeholder: 'Europe/Berlin',
 				description:
-					'IANA timezone identifier, e.g. "Europe/Berlin". When Start/End carry no offset they are read as wall-clock times in this zone, so the correct summer or winter offset is applied for you. Leave empty to have Start/End interpreted as given, storing the event in UTC.',
+					'IANA timezone identifier, e.g. "Europe/Berlin". When Start/End carry no offset they are read as wall-clock times in this zone, so the correct summer or winter offset is applied for you. Without an offset or a selected zone, Start and End use the workflow time zone. To change the zone, supply both Start and End.',
 			},
 			{
 				displayName: 'UID',

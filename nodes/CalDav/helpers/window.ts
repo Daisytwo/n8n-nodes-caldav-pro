@@ -1,5 +1,6 @@
 import { NodeOperationError, type IExecuteFunctions } from 'n8n-workflow';
 import {
+	workflowDate,
 	localDateString,
 	wallClockToInstant,
 	zoneOffsetMinutes,
@@ -18,7 +19,7 @@ function readWindowBound(
 	label: string,
 ): Date {
 	const raw = this.getNodeParameter(parameter, itemIndex) as string;
-	const parsed = new Date(raw);
+	const parsed = workflowDate(raw, this.getTimezone());
 	if (Number.isNaN(parsed.getTime())) {
 		throw new NodeOperationError(this.getNode(), `${label} is not a valid date: "${raw}"`, {
 			itemIndex,

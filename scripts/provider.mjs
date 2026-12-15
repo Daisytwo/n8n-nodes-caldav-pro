@@ -198,6 +198,52 @@ try {
 	assert.equal((await apply(removal, { allowDelete: true })).applied, true);
 	assert.equal((await review(invitationIcs)).reason, 'previouslyCancelled');
 	console.log('Invitation approval, dry run, readback, update and cancellation OK');
+
+	await assert.rejects(
+		run('update', {
+			eventUrl: series.url,
+			entireSeries: true,
+			start: '2027-03-24T12:00:00',
+			end: '2027-03-24T13:00:00',
+		}),
+		/exceptions/,
+	);
+	assert.equal((await run('getAll', window)).filter((x) => x.uid === series.uid).length, 2);
+	const flightId = randomUUID();
+	const flight = await request('', {
+		method: 'PUT',
+		url: calendars[0] + flightId + '.ics',
+		headers: { 'Content-Type': 'text/calendar', 'If-None-Match': '*' },
+		body: [
+			'BEGIN:VCALENDAR',
+			'VERSION:2.0',
+			'PRODID:-//Test//EN',
+			'BEGIN:VEVENT',
+			'UID:' + flightId,
+			'DTSTAMP:20260915T100000Z',
+			'DTSTART;TZID=Europe/Berlin:20270324T100000',
+			'DTEND;TZID=America/New_York:20270324T130000',
+			'SUMMARY:Flight',
+			'END:VEVENT',
+			'END:VCALENDAR',
+			'',
+		].join('\r\n'),
+	});
+	assert.equal(flight.statusCode, 201);
+	const late = { timeMin: '2027-03-24T14:00:00Z', timeMax: '2027-03-24T15:00:00Z' };
+	const arrival = (await run('getAll', late)).find((x) => x.uid === flightId);
+	assert.equal(arrival?.end, '2027-03-24T17:00:00.000Z');
+	assert.equal((await run('check', { resource: 'availability', ...late }))[0].available, false);
+	const [summer] = await run('create', {
+		summary: 'Summer',
+		start: '2027-07-20T14:00:00',
+		end: '2027-07-20T15:00:00',
+		returnFullEvent: true,
+	});
+	assert.equal(summer.start, '2027-07-20T12:00:00.000Z');
+	const updates = (await poll())[0].map((item) => item.json.uid);
+	assert.ok(updates.includes(flightId) && updates.includes(summer.uid));
+	console.log('Protected series, mixed timezones, workflow defaults and batched polling OK');
 } finally {
 	for (const url of calendars)
 		assert.ok((await request('', { method: 'DELETE', url })).statusCode < 300);

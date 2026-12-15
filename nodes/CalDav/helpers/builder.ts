@@ -153,6 +153,13 @@ export interface PatchEventInput {
  */
 /** Apply the patch's fields to one VEVENT, leaving anything it omits alone. */
 export function applyPatchFields(vevent: any, patch: PatchEventInput) {
+	if (
+		patch.start === undefined &&
+		patch.end === undefined &&
+		(patch.timezone || patch.allDay !== undefined)
+	) {
+		throw new Error('Provide Start and End to change Timezone or All Day.');
+	}
 	if (patch.start !== undefined || patch.end !== undefined) {
 		if (patch.start === undefined || patch.end === undefined) {
 			throw new Error('Start and End must be updated together.');
@@ -165,6 +172,7 @@ export function applyPatchFields(vevent: any, patch: PatchEventInput) {
 		const existingTz = dtstart?.getParameter('tzid') as string | undefined;
 		const allDay = patch.allDay ?? existingAllDay;
 		const tz = patch.timezone ?? existingTz;
+		vevent.removeAllProperties('duration');
 		applyDateRange(vevent, patch.start, patch.end, allDay, tz);
 	}
 
@@ -217,7 +225,22 @@ export function patchICalEvent(raw: string, patch: PatchEventInput): string {
 	if (!vevent) {
 		throw new Error('The stored calendar resource contains no VEVENT — refusing to overwrite it.');
 	}
+	// Changing the anchor/rule can orphan cancelled or moved occurrences.
+	// Keep duration-only and descriptive edits possible.
+	const protectedSeries =
+		vevent.hasProperty('exdate') ||
+		vevent.hasProperty('rdate') ||
+		comp.getAllSubcomponents('vevent').some((item) => item.hasProperty('recurrence-id'));
+	const anchor = () =>
+		['dtstart', 'rrule']
+			.map((name) => vevent.getFirstProperty(name)?.toICALString() ?? '')
+			.join('\n');
+	const before = anchor();
 	applyPatchFields(vevent, patch);
+	if (protectedSeries && anchor() !== before)
+		throw new Error(
+			'Cannot shift this series or change its rule while it has exceptions or extra dates. Edit one occurrence or reconcile the exceptions first.',
+		);
 	bumpRevision(vevent);
 	return `${comp.toString()}\r\n`;
 }

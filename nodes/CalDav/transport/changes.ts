@@ -39,6 +39,45 @@ async function fetchReport(ctx: IPollFunctions, url: string, previous?: Snapshot
 		throw new Error('Invalid ETag listing');
 	return { body, token: undefined, incremental: false };
 }
+const batchSize = 100;
+type Member = { url: string; etag: string };
+
+// Use one REPORT per batch. A provider may omit individual members or
+// not implement multiget at all. Only those missing bodies need a GET.
+async function multiget(ctx: IPollFunctions, calendar: string, batch: Member[]) {
+	const requested = new Set(batch.map((item) => item.url));
+	const hrefs = batch
+		.map(({ url }) => {
+			const u = new URL(url);
+			return '<d:href>' + escapeXml(u.pathname + u.search) + '</d:href>';
+		})
+		.join('');
+	const body =
+		'<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' +
+		'<d:prop><d:getetag/><c:calendar-data/></d:prop>' +
+		hrefs +
+		'</c:calendar-multiget>';
+	const bodies = new Map<string, string>();
+	try {
+		const result = await davRequest.call(ctx, 'REPORT', calendar, body, { Depth: '1' });
+		if (result.statusCode !== 207 || XMLValidator.validate(result.body) !== true) return;
+		for (const row of extractResponses(result.body)) {
+			if (!row.href) continue;
+			const url = absoluteUrl(row.href, calendar);
+			if (!requested.has(url)) continue;
+			const part = getFirstPropstat(row);
+			if (part?.status && !/ 200\b/.test(part.status)) continue;
+			const data = part?.prop?.['calendar-data'];
+			const raw = typeof data === 'string' ? data : data?.['#text'];
+			if (raw) bodies.set(url, raw);
+		}
+		return bodies;
+	} catch (error) {
+		if (!['400', '403', '405', '413', '415', '501'].includes(error.httpCode)) throw error;
+		return;
+	}
+}
+
 export async function changes(
 	ctx: IPollFunctions,
 	calendar: string,
@@ -49,6 +88,7 @@ export async function changes(
 	const old = previous?.entries ?? {};
 	const entries: Record<string, ObjectInfo> = incremental ? { ...old } : {};
 	const output: IDataObject[] = [];
+	const pending: Member[] = [];
 	for (const row of extractResponses(body)) {
 		if (!row.href) throw new Error('Incomplete collection listing');
 		const url = absoluteUrl(row.href, calendar);
@@ -69,16 +109,34 @@ export async function changes(
 			entries[url] = old[url];
 			continue;
 		}
-		const response = await davRequest.call(ctx, 'GET', url, undefined, { Accept: 'text/calendar' });
-		if (!/BEGIN:VEVENT/i.test(response.body) && /BEGIN:(VTODO|VJOURNAL)/i.test(response.body)) {
-			entries[url] = { etag };
-			continue;
+		pending.push({ url, etag });
+	}
+	let supportsBatch = true;
+	for (let offset = 0; offset < pending.length; offset += batchSize) {
+		const batch = pending.slice(offset, offset + batchSize);
+		const bodies =
+			supportsBatch && batch.length > 1 ? await multiget(ctx, calendar, batch) : undefined;
+		if (!bodies?.size) supportsBatch = false;
+		for (const { url, etag } of batch) {
+			const raw =
+				bodies?.get(url) ??
+				(await davRequest.call(ctx, 'GET', url, undefined, { Accept: 'text/calendar' })).body;
+			if (!/BEGIN:VEVENT/i.test(raw) && /BEGIN:(VTODO|VJOURNAL)/i.test(raw)) {
+				entries[url] = { etag };
+				continue;
+			}
+			const event = parseICalEvent(raw, url, etag, ctx.getTimezone());
+			if (!event?.uid || !event.start || !event.end) {
+				// Remember that we saw this ETag. Keeping the last UID prevents a
+				// spurious deletion while the server is holding an unreadable copy.
+				entries[url] = { etag, uid: old[url]?.uid };
+				ctx.logger?.warn?.('Skipping invalid calendar object: ' + url);
+				continue;
+			}
+			entries[url] = { etag, uid: event.uid };
+			if (previous || emitExisting)
+				output.push({ ...simplifyEvent(event), change: old[url]?.uid ? 'updated' : 'created' });
 		}
-		const event = parseICalEvent(response.body, url, etag, ctx.getTimezone());
-		if (!event?.uid) throw new Error('Invalid calendar object during sync');
-		entries[url] = { etag, uid: event.uid };
-		if (previous || emitExisting)
-			output.push({ ...simplifyEvent(event), change: old[url]?.uid ? 'updated' : 'created' });
 	}
 	for (const [url, info] of Object.entries(old)) {
 		if (!entries[url]?.uid && info.uid)

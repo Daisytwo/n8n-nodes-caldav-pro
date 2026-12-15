@@ -174,7 +174,10 @@ function parsePatterns(input: string | undefined): Array<(value: string) => bool
 			if (re) {
 				try {
 					const r = new RegExp(re[1], re[2]);
-					return (value: string) => r.test(value);
+					return (value: string) => {
+						r.lastIndex = 0;
+						return r.test(value);
+					};
 				} catch {
 					// Fall through to literal match if regex is invalid.
 				}

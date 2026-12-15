@@ -9,6 +9,7 @@ import {
 	ifMatchHeader,
 	etagValue,
 	bumpRevision,
+	workflowDate,
 	formatEventTime,
 } from '../GenericFunctions';
 
@@ -93,7 +94,7 @@ export async function tasks(
 	} else if (create || op === 'edit') {
 		if (text('taskTitle')) task.updatePropertyWithValue('summary', text('taskTitle'));
 		if (text('due')) {
-			const due = new Date(text('due'));
+			const due = workflowDate(text('due'), ctx.getTimezone());
 			if (!Number.isFinite(+due)) throw new Error('Invalid due date');
 			task.updatePropertyWithValue('due', ICAL.Time.fromJSDate(due, true));
 		}
