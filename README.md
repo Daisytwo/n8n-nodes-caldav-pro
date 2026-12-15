@@ -9,9 +9,9 @@ Drop it into a workflow to read, create, update, or delete calendar events — o
 
 [Deutsche Anleitung](README.de.md) · [Six example workflows](examples/) · [Editor screenshots](docs/screens.md) · [Test matrix](docs/testing.md)
 
-### Testing 4.1.0-rc.2
+### Upgrading to 4.1.0
 
-Build this preview with Node.js 22 or 24 using `npm ci`, `npm run build` and `npm pack`. Install the tarball in a separate self-hosted n8n instance. Restart the instance. Use disposable calendars for your first writes. The registry instructions below apply to published releases.
+Install [CalDAV Pro](https://www.npmjs.com/package/n8n-nodes-caldav-pro) from [Community Nodes](#installation). For your first writes, use a test calendar and check the proposed changes with **Dry Run**.
 
 Existing nodes keep their version 1 defaults. New nodes use version 2 and warn on partial multi-calendar reads. Both versions raise an error if every calendar fails and require an explicit scope for recurring moves.
 
@@ -53,7 +53,7 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 
 ### Review an IMAP invitation
 
-Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with **CalDAV Pro 4.1.0-rc.2** and IMAP AI **1.0.0-rc.1** or later. Use the two GitHub Actions tarballs. The IMAP package with the same name on the public npm registry belongs to a different project. The CalDAV 4.1.0-rc.1 preview lacks these two operations.
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with **CalDAV Pro 4.1.0** and **IMAP AI 1.0.0-rc.1** or later. Install CalDAV Pro from npm. Download IMAP AI from [the project's GitHub Actions](https://github.com/Daisytwo/n8n-nodes-imap-ai/actions). The IMAP package with the same name on npm belongs to a different project.
 
 1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
 2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.

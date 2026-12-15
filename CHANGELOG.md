@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-15
+
+- Release the calendar automation and invitation features tested in 4.1.0-rc.2. The node and trigger code is unchanged from that build.
+- Check availability across calendars, find free slots, manage tasks and trigger workflows on calendar changes.
+- Preview IMAP invitations and recheck conflicts before applying approved changes.
+- Existing workflows keep their version 1 defaults. New nodes use version 2. Select an explicit scope when moving a recurring event.
+
 ## [4.1.0-rc.2] - 2026-12-15
 
 - Integrate Preview Invitation and Apply Invitation from the 3.6 development branch with the 4.1 event actions. Both existing version 1 workflows and version 2 nodes can review IMAP invitations.

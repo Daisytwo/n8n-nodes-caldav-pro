@@ -1,10 +1,10 @@
-# Testing 4.1.0-rc.2
+# Testing 4.1.0
 
 The provider suite now also checks invitation preview, rejected approval, dry runs for creation and deletion, confirmed readback, duplicate handling, update, cancellation and suppression of stale replays. The [provider workflow](../.github/workflows/providers.yml) runs these checks on Radicale and Nextcloud. See the run for the specific commit for results.
 
 The [IMAP AI integration suite](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/scripts/caldav.mjs) uses a local GreenMail mailbox and a separate Radicale store. It checks approvals with simulated decisions. No external accounts are required.
 
-## Previous test matrix for 4.1.0-rc.1
+## Provider tests for 4.1.0
 
 The provider test runs the compiled node and trigger with an n8n context adapter and real HTTP requests. It creates two uniquely named calendars on a disposable loopback instance, then removes only those collections. It does not use a production account.
 
@@ -19,8 +19,9 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 | Preview a deletion, duplicate a series and transfer ICS | Passed | Passed |
 | Create and read an HTTPS attachment | Passed | Passed |
 | Create, list, complete and delete a task | Passed | Passed |
+| Preview, approve, update and cancel an invitation | Passed | Passed |
 
-The local n8n 2.50.11 editor ran Find Free Slots with two Radicale calendars. The [screenshot](screens/slots-result.png) shows the actual response. All six JSON workflows imported with the n8n CLI. The example IMAP and model integrations were not connected. RSVP is covered with an attendee fixture. No invitation or reply email was sent. Other providers have not been retested for this preview.
+During testing of 4.1.0-rc.1, the local n8n 2.50.11 editor ran Find Free Slots with two Radicale calendars. The [screenshot](screens/slots-result.png) shows the actual response. All six JSON workflows imported with the n8n CLI. The example IMAP and model integrations were not connected. RSVP is covered with an attendee fixture. No invitation or reply email was sent. The 4.1.0 provider tests cover Radicale and Nextcloud.
 
 ## Reproduce the checks
 

@@ -2,19 +2,21 @@
 
 Mit CalDAV Pro kannst du Termine und Aufgaben verwalten, freie Zeiten über mehrere Kalender suchen und Workflows bei Änderungen starten. Für Kalenderabos gibt es eine eigene, schreibgeschützte ICS-Ressource.
 
-**Version 4.1.0-rc.2** ist eine Vorabversion. Teste sie zuerst in einer separaten n8n-Instanz mit zwei Testkalendern. Die Anbieterprüfungen stehen [in der Testübersicht](docs/testing.md). Weitere Details findest du im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
+**Version 4.1.0** behält für bestehende Workflows die Vorgaben der Node-Version 1 bei. Neue Nodes verwenden Version 2 und warnen, wenn einzelne Kalender bei einer Abfrage ausfallen. Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
 
-## Installation aus dem Testpaket
+## Installation
 
-Bei einer selbst gehosteten Instanz mit persistentem n8n-Datenverzeichnis kannst du das Paket im Verzeichnis der Community Nodes installieren. Ersetze den Pfad durch den Speicherort der TGZ-Datei. Nutze dasselbe Benutzerkonto, unter dem n8n läuft.
+Öffne in n8n **Settings → Community Nodes → Install** und gib `n8n-nodes-caldav-pro` ein.
+
+Wenn du das Paket auf einer selbst gehosteten Instanz manuell installierst, verwende das Benutzerkonto, unter dem n8n läuft.
 
 ```bash
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install --omit=dev /pfad/n8n-nodes-caldav-pro-4.1.0-rc.2.tgz
+npm install --omit=dev n8n-nodes-caldav-pro@4.1.0
 ```
 
-Starte die Testinstanz danach neu. Für eine Installation aus dem Quellcode brauchst du Node.js 22 oder 24. Führe im Projektordner `npm ci`, `npm run build` und `npm pack` aus.
+Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit **Dry Run** in einem Testkalender aus.
 
 ## Erste Abfrage
 
@@ -39,7 +41,7 @@ Starte die Testinstanz danach neu. Für eine Installation aus dem Quellcode brau
 
 ## Kalendereinladungen aus IMAP prüfen
 
-Installiere **CalDAV Pro 4.1.0-rc.2** und **IMAP AI 1.0.0-rc.1** aus den GitHub-Actions-Archiven der beiden Daisytwo-Projekte. Das gleichnamige IMAP-Paket auf npm gehört zu einem anderen Projekt. In CalDAV Pro 4.1.0-rc.1 fehlen die beiden Freigabeoperationen.
+Installiere **CalDAV Pro 4.1.0** über npm. Für **IMAP AI** ab Version **1.0.0-rc.1** verwende das Paket aus [GitHub Actions](https://github.com/Daisytwo/n8n-nodes-imap-ai/actions). Das gleichnamige IMAP-Paket auf npm gehört zu einem anderen Projekt.
 
 1. Importiere die [IMAP-Vorlage](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) in einer Testinstanz. Richte IMAP, CalDAV und SMTP ein. Verwende feste eigene Adressen für die Freigabe. Wähle für beide Kalenderschritte denselben Zugang und Zielkalender.
 2. **Prepare CalDAV Sync** gruppiert die Einladung und ihre Serienausnahmen nach UID. **Event → Preview Invitation** prüft alle sichtbaren Kalender. Du siehst Änderungen, Überschneidungen und die bisherige Version. Bei unvollständigen Abfragen wird nichts geschrieben.
