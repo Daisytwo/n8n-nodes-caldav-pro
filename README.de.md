@@ -83,7 +83,7 @@ Puffer erweitern belegte Zeiten vor und nach jedem Termin. Abgesagte Termine wer
 
 Wähle einen Kalender und das gewünschte Ereignis. Der erste reguläre Durchlauf speichert den Ausgangszustand. **Emit Existing Events** kann vorhandene Termine als neu melden. Im manuellen Test zeigt der Trigger eine Vorschau. Die Vorschau verändert den gespeicherten Stand nicht.
 
-Der Trigger ruft bis zu 100 Änderungen pro Anfrage ab. Fehlen Daten oder unterstützt der Server diese Sammelabfrage nicht, lädt die Node Termine einzeln. Bei einem unlesbaren Eintrag protokolliert sie eine Warnung und prüft ihn bei einer Änderung des ETags erneut.
+Der Trigger ruft bis zu 100 Änderungen pro Anfrage ab. Fehlen Daten oder unterstützt der Server diese Sammelabfrage nicht, lädt die Node Termine einzeln. Bei einem unlesbaren Eintrag protokolliert sie eine Warnung und prüft ihn bei einer Änderung des ETags erneut. Verweigert der Server einen einzelnen Termin (403, 404 oder 410), erscheint eine Warnung, die übrigen Änderungen werden trotzdem gemeldet, und die Node fragt den Termin bei jeder Abfrage erneut an. Im Log steht nur der Dateiname, nicht die vollständige URL.
 
 Für **Event Starts Soon** und **Event Ends Soon** sollte das Abfrageintervall kürzer als der Vorlauf sein. Die Node unterscheidet Wiederholungen anhand ihrer ursprünglichen Kennung. Ein längerer Ausfall kann eine Erinnerung verhindern. Änderungen an einer Serie werden auf Ebene der Kalenderdatei gemeldet. Die Triggerzustände werden pro Node im Workflow gespeichert.
 

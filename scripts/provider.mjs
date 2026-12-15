@@ -269,6 +269,22 @@ try {
 		['2027-03-24T16:00:00+01:00', '2027-03-31T16:00:00+02:00'],
 	);
 	console.log('Stored event zones and new series across DST OK');
+
+	const shared = randomUUID();
+	for (const uid of ['a-' + shared + '-old', shared])
+		await run('create', {
+			summary: uid,
+			start: '2027-08-04T10:00:00',
+			end: '2027-08-04T11:00:00',
+			additionalFields: { uid },
+		});
+	assert.equal((await run('get', { uid: shared }))[0].uid, shared);
+	const [renamed] = await run('update', { uid: shared, summary: 'Exact', returnFullEvent: true });
+	assert.deepEqual([renamed.uid, renamed.summary], [shared, 'Exact']);
+	assert.equal((await run('delete', { uid: shared }))[0].deleted, true);
+	await assert.rejects(run('delete', { uid: shared }), /not found/);
+	assert.equal((await run('get', { uid: 'a-' + shared + '-old' }))[0].summary, 'a-' + shared + '-old');
+	console.log('Exact UID lookup behind a near match OK');
 } finally {
 	for (const url of calendars)
 		assert.ok((await request('', { method: 'DELETE', url })).statusCode < 300);

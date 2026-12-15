@@ -396,8 +396,65 @@ describe('additional regression cases', () => {
 	});
 	it('refuses to mutate a different UID returned by a partial server match', async () => {
 		const f = fixture();
+		await expect(f.run('delete', { uid: 'bad' })).rejects.toThrow('not found');
+		f.store[calendar + 'bad.ics'] = raw;
 		await expect(f.run('delete', { uid: 'bad' })).rejects.toThrow('Stored UID');
 		expect(f.writes).toEqual([]);
+	});
+	const nearMatch = () =>
+		fixture({
+			[calendar + '1.ics']: raw.replace('UID:e', 'UID:team-meeting-old'),
+			[calendar + '2.ics']: raw.replace('UID:e', 'UID:meeting'),
+		});
+	it.each(['update', 'delete', 'move', 'duplicate', 'export'])(
+		'%s finds the exact UID behind a near match',
+		async (op) => {
+			const f = nearMatch();
+			await f.run(op, { uid: 'meeting', summary: 'New', targetCalendar: other });
+			expect(f.store[calendar + '1.ics']).toBe(raw.replace('UID:e', 'UID:team-meeting-old'));
+			if (op === 'update') expect(f.store[calendar + '2.ics']).toContain('SUMMARY:New');
+			if (op === 'delete' || op === 'move') expect(f.store[calendar + '2.ics']).toBeUndefined();
+		},
+	);
+	it.each(['get', 'update', 'delete'])('%s refuses an ambiguous UID', async (op) => {
+		const f = fixture({ [calendar + '1.ics']: raw, [calendar + '2.ics']: raw });
+		await expect(f.run(op, { uid: 'e', summary: 'New' })).rejects.toThrow(/Multiple events/);
+		expect(f.writes).toEqual([]);
+	});
+	it('is not blocked by an unreadable near match', async () => {
+		const f = nearMatch();
+		f.store[calendar + '1.ics'] = 'team-meeting-old is not a calendar';
+		expect((await f.run('get', { uid: 'meeting' }))[0].uid).toBe('meeting');
+	});
+	it('can still delete an event with a broken date by its UID', async () => {
+		const url = calendar + 'x.ics';
+		const f = fixture({ [url]: raw.replace(/DTSTART:.*/, 'DTSTART:2027-99') });
+		expect((await f.run('delete', { uid: 'e' }))[0].deleted).toBe(true);
+		expect(f.store[url]).toBeUndefined();
+	});
+	it.each([400, 501])('falls back to <uid>.ics if UID queries fail with %i', async (status) => {
+		const f = fixture({ [calendar + 'e.ics']: raw });
+		const original = f.req.getMockImplementation()!;
+		f.req.mockImplementation(async (n, o) =>
+			o.method === 'REPORT' ? ok('', status) : original(n, o),
+		);
+		expect((await f.run('get', { uid: 'e' }))[0].uid).toBe('e');
+		await expect(f.run('get', { uid: 'missing' })).rejects.toThrow(
+			'Event UID was not found in this calendar.',
+		);
+	});
+	it('finds a UID whatever escaping the server uses in its hrefs', async () => {
+		const f = fixture({ [server + 'user@example.org/x.ics']: raw });
+		const original = f.req.getMockImplementation()!;
+		const row =
+			'<d:response><d:href>/user@example.org/x.ics</d:href><d:propstat><d:prop><c:calendar-data><![CDATA[' +
+			raw +
+			']]></c:calendar-data></d:prop></d:propstat></d:response>';
+		f.req.mockImplementation(async (n, o) =>
+			o.method === 'REPORT' ? ok(wrap(row)) : original(n, o),
+		);
+		const options = { uid: 'e', calendar: server + 'user%40example.org/' };
+		expect((await f.run('update', { ...options, summary: 'New' }))[0].updated).toBe(true);
 	});
 	it('selects the calendar failure default for each node version', () => {
 		const d = new CalDav().description;
@@ -691,7 +748,8 @@ describe('calendar correctness across providers', () => {
 			entries: { [badUrl]: { etag: 'old', uid: 'known' } },
 		});
 		expect(first.output.map((x) => x.change)).toEqual(['created']);
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining(badUrl));
+		// The path can name the account, so only the file name is logged.
+		expect(warn).toHaveBeenCalledWith('Skipping invalid calendar object: bad.ics');
 		expect(first.snapshot.entries[badUrl].uid).toBe('known');
 		f.store[badUrl] = raw.replace('UID:e', 'UID:known');
 		const original = f.req.getMockImplementation()!;
@@ -748,6 +806,115 @@ describe('calendar correctness across providers', () => {
 		);
 		expect((await changes(f.ctx as any, calendar, undefined, true)).output).toHaveLength(2);
 		expect(f.req.mock.calls.filter(([, o]) => o.method === 'GET')).toHaveLength(2);
+	});
+	it.each([404, 422, 500])('reads events one by one if multiget fails with %i', async (status) => {
+		const f = fixture({ [eventUrl]: raw, [badUrl]: trip });
+		const original = f.req.getMockImplementation()!;
+		f.req.mockImplementation(async (n, o) =>
+			o.body?.includes('calendar-multiget') ? ok('', status) : original(n, o),
+		);
+		expect((await changes(f.ctx as any, calendar, undefined, true)).output).toHaveLength(2);
+	});
+	it.each([401, 429, 503])('retries the poll later if multiget fails with %i', async (status) => {
+		const f = fixture({ [eventUrl]: raw, [badUrl]: trip });
+		const original = f.req.getMockImplementation()!;
+		f.req.mockImplementation(async (n, o) =>
+			o.body?.includes('calendar-multiget') ? ok('', status) : original(n, o),
+		);
+		await expect(changes(f.ctx as any, calendar, undefined, true)).rejects.toThrow();
+		expect(f.req.mock.calls.some(([, o]) => o.method === 'GET')).toBe(false);
+	});
+	describe.each([true, false])('an event the server refuses, sync tokens %s', (tokens) => {
+		const row = (url: string, etag: string, data = '') =>
+			'<d:response><d:href>' +
+			url +
+			'</d:href><d:propstat><d:prop><d:getetag>' +
+			etag +
+			'</d:getetag>' +
+			data +
+			'</d:prop></d:propstat></d:response>';
+		/** A server with one refused event. Sync reports list only what changed. */
+		function refusing(status: number) {
+			const events: Record<string, { etag: string; data?: string }> = {
+				[eventUrl]: { etag: 'a', data: raw },
+				[badUrl]: { etag: 'b' },
+			};
+			let changed = Object.keys(events);
+			const f = fixture({});
+			const warn = vi.fn();
+			f.req.mockImplementation(async (_, o) => {
+				if (o.method === 'GET') {
+					const data = events[o.url]?.data;
+					return data ? ok(data, 200) : ok('', events[o.url] ? status : 404);
+				}
+				if (o.body.includes('sync-collection')) {
+					if (!tokens) return ok('', 405);
+					const full = o.body.includes('<d:sync-token></d:sync-token>');
+					const rows = (full ? Object.keys(events) : changed).map((url) =>
+						events[url]
+							? row(url, events[url].etag)
+							: '<d:response><d:href>' +
+								url +
+								'</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>',
+					);
+					changed = [];
+					return ok(wrap(rows.join('') + '<d:sync-token>t</d:sync-token>'));
+				}
+				if (o.body.includes('calendar-multiget')) return ok('', 501);
+				return ok(
+					wrap(
+						Object.entries(events)
+							.map(([url, e]) => row(url, e.etag))
+							.join(''),
+					),
+				);
+			});
+			let snapshot: any;
+			return {
+				warn,
+				touch: (url: string, value?: { etag: string; data?: string }) => {
+					if (value) events[url] = value;
+					else delete events[url];
+					changed.push(url);
+				},
+				allow: (url: string, data: string) => (events[url].data = data),
+				next: async () => {
+					const ctx = { ...f.ctx, logger: { warn } } as any;
+					const result = await changes(ctx, calendar, snapshot);
+					snapshot = JSON.parse(JSON.stringify(result.snapshot));
+					return result.output.map((x) => [x.change, x.uid]);
+				},
+			};
+		}
+		it.each([403, 404, 410])('does not hold back other events after %i', async (status) => {
+			const s = refusing(status);
+			expect(await s.next()).toEqual([]);
+			s.touch(eventUrl, { etag: 'a2', data: raw });
+			expect(await s.next()).toEqual([['updated', 'e']]);
+			expect(await s.next()).toEqual([]);
+			expect(s.warn).toHaveBeenCalledTimes(1);
+			expect(s.warn).toHaveBeenCalledWith(
+				'Skipping calendar object refused with ' + status + ': bad.ics',
+			);
+		});
+		it('reports the event once it becomes readable without a new ETag', async () => {
+			const s = refusing(403);
+			await s.next();
+			s.allow(badUrl, raw.replace('UID:e', 'UID:private'));
+			expect(await s.next()).toEqual([['created', 'private']]);
+			expect(await s.next()).toEqual([]);
+		});
+		it('keeps the UID of an event that is refused later and then deleted', async () => {
+			const s = refusing(403);
+			await s.next();
+			s.touch(eventUrl, { etag: 'a2' });
+			expect(await s.next()).toEqual([]);
+			s.touch(eventUrl);
+			expect(await s.next()).toEqual([['deleted', 'e']]);
+		});
+		it.each([401, 429, 500, 503])('still fails the poll on %i', async (status) => {
+			await expect(refusing(status).next()).rejects.toThrow();
+		});
 	});
 	it('resets the global regex for each calendar', async () => {
 		const f = fixture();

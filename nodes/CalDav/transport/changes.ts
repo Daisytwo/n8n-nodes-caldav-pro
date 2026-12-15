@@ -7,11 +7,13 @@ import {
 	extractResponses,
 	getFirstPropstat,
 	parseICalEvent,
+	resourceName,
 	simplifyEvent,
 	xmlParser,
 } from '../GenericFunctions';
 
-type ObjectInfo = { etag: string; uid?: string };
+/** `refused` marks an event the server lists but does not let us read. */
+type ObjectInfo = { etag: string; uid?: string; refused?: boolean };
 export type Snapshot = { token?: string; entries: Record<string, ObjectInfo> };
 const listing =
 	'<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter></c:filter></c:calendar-query>';
@@ -73,7 +75,11 @@ async function multiget(ctx: IPollFunctions, calendar: string, batch: Member[]) 
 		}
 		return bodies;
 	} catch (error) {
-		if (!['400', '403', '405', '413', '415', '501'].includes(error.httpCode)) throw error;
+		// The listing has just worked, so any other HTTP error is about multiget
+		// itself. Some servers answer an unsupported report with a plain 500.
+		const status = String(error.httpCode);
+		if (!/^[45]\d\d$/.test(status) || ['401', '429', '502', '503', '504'].includes(status))
+			throw error;
 		return;
 	}
 }
@@ -105,11 +111,17 @@ export async function changes(
 		const etag = prop?.prop?.getetag;
 		if (!etag || (prop.status && !/ 2\d\d/.test(prop.status)))
 			throw new Error('Missing ETag in sync response');
-		if (old[url]?.etag === etag) {
+		if (old[url]?.etag === etag && !old[url].refused) {
 			entries[url] = old[url];
 			continue;
 		}
 		pending.push({ url, etag });
+	}
+	if (incremental) {
+		// A sync report lists only changes, so ask again for events refused earlier.
+		const listed = new Set(pending.map(({ url }) => url));
+		for (const [url, { etag, refused }] of Object.entries(entries))
+			if (refused && !listed.has(url)) pending.push({ url, etag });
 	}
 	let supportsBatch = true;
 	for (let offset = 0; offset < pending.length; offset += batchSize) {
@@ -118,9 +130,21 @@ export async function changes(
 			supportsBatch && batch.length > 1 ? await multiget(ctx, calendar, batch) : undefined;
 		if (!bodies?.size) supportsBatch = false;
 		for (const { url, etag } of batch) {
-			const raw =
-				bodies?.get(url) ??
-				(await davRequest.call(ctx, 'GET', url, undefined, { Accept: 'text/calendar' })).body;
+			let raw = bodies?.get(url);
+			try {
+				raw ??= (await davRequest.call(ctx, 'GET', url, undefined, { Accept: 'text/calendar' }))
+					.body;
+			} catch (error) {
+				// A private or just deleted event must not hold back all the others.
+				// Keep its UID: only a later listing can tell that it is gone.
+				if (!['403', '404', '410'].includes(error.httpCode)) throw error;
+				if (!old[url]?.refused)
+					ctx.logger?.warn?.(
+						'Skipping calendar object refused with ' + error.httpCode + ': ' + resourceName(url),
+					);
+				entries[url] = { etag, uid: old[url]?.uid, refused: true };
+				continue;
+			}
 			if (!/BEGIN:VEVENT/i.test(raw) && /BEGIN:(VTODO|VJOURNAL)/i.test(raw)) {
 				entries[url] = { etag };
 				continue;
@@ -130,7 +154,7 @@ export async function changes(
 				// Remember that we saw this ETag. Keeping the last UID prevents a
 				// spurious deletion while the server is holding an unreadable copy.
 				entries[url] = { etag, uid: old[url]?.uid };
-				ctx.logger?.warn?.('Skipping invalid calendar object: ' + url);
+				ctx.logger?.warn?.('Skipping invalid calendar object: ' + resourceName(url));
 				continue;
 			}
 			entries[url] = { etag, uid: event.uid };
