@@ -4,6 +4,10 @@ Mit CalDAV Pro kannst du Termine und Aufgaben verwalten, freie Zeiten über mehr
 
 Prüfe vor dem Update die **Zeitzone des Workflows**. Sie gilt für Uhrzeiten ohne UTC-Offset und ohne eigene Zeitzone. So entspricht 14 Uhr in Berlin im Juli 12 Uhr UTC. Gib beim Ändern der Zeitzone oder des Ganztagsstatus Start und Ende an. Beim Lesen eines Flugtermins können Abflug und Ankunft in verschiedenen Zeitzonen liegen.
 
+**Update** liest eine Uhrzeit ohne Offset in der Zeitzone, die am Termin gespeichert ist. Nur wenn der Termin keine hat, gilt die Zeitzone des Workflows. **Create or Update** verwendet immer die Zeitzone des Workflows.
+
+Setze bei Serien das Feld **Timezone**. Gibst du nur einen Offset an, etwa `2027-03-24T10:00:00+01:00`, wird eine neue Serie in der Zeitzone des Workflows gespeichert, wenn diese am Starttag denselben Offset hat. Sonst wird sie in UTC gespeichert, und ihre Ortszeit verschiebt sich bei der Zeitumstellung. Bereits in UTC gespeicherte Serien werden nicht umgestellt. Ändere dafür Start, End und Timezone gemeinsam.
+
 Enthält eine Serie Ausnahmen oder zusätzliche Termine, blockiert die Node Änderungen an Serienbeginn und Wiederholungsregel. Ändere einen einzelnen Termin oder gleiche zuerst die Ausnahmen ab. Den Titel der Serie kannst du weiterhin ändern.
 
 **Version 4.2.0** behält für bestehende Workflows die Vorgaben der Node-Version 1 bei. Neue Nodes verwenden Version 2 und warnen, wenn einzelne Kalender bei einer Abfrage ausfallen. Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).

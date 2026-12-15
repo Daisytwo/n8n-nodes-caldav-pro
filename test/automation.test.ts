@@ -490,6 +490,137 @@ describe('calendar correctness across providers', () => {
 			'start="20270720T120000Z" end="20270720T130000Z"',
 		);
 	});
+	it.each([
+		['America/New_York', 'TZID=America/New_York', '2027-07-20T19:00:00.000Z'],
+		['Europe/Berlin', 'TZID=Europe/Berlin', '2027-07-20T13:00:00.000Z'],
+	])('reads an offsetless update in the stored zone %s', async (timezone, tzid, start) => {
+		const f = fixture({ [eventUrl]: buildICalEvent({ ...input, timezone }) });
+		const times = { start: '2027-07-20T15:00:00', end: '2027-07-20T16:00:00' };
+		const [item] = await f.run('update', { eventUrl, ...times, returnFullEvent: true });
+		expect(item.start).toBe(start);
+		expect(f.store[eventUrl]).toContain('DTSTART;' + tzid + ':20270720T150000');
+		expect(f.store[eventUrl]).toContain('DTEND;' + tzid + ':20270720T160000');
+	});
+	it('lets the Timezone field override the stored zone', async () => {
+		const f = fixture({
+			[eventUrl]: buildICalEvent({ ...input, timezone: 'America/New_York' }),
+		});
+		await f.run('update', {
+			eventUrl,
+			start: '2027-07-20T15:00:00',
+			end: '2027-07-20T16:00:00',
+			additionalFields: { timezone: 'Asia/Tokyo' },
+		});
+		expect(f.store[eventUrl]).toContain('DTSTART;TZID=Asia/Tokyo:20270720T150000');
+	});
+	it.each([
+		['UTC', raw],
+		[
+			'an unknown TZID',
+			buildICalEvent({ ...input, timezone: 'Europe/Berlin' }).replaceAll(
+				'TZID=Europe/Berlin',
+				'TZID=Office Time',
+			),
+		],
+	])('falls back to the workflow zone for an event stored in %s', async (_name, data) => {
+		const f = fixture({ [eventUrl]: data });
+		await f.run('update', { eventUrl, start: '2027-07-20T15:00:00', end: '2027-07-20T16:00:00' });
+		expect(f.store[eventUrl]).toContain('DTSTART;TZID=Europe/Berlin:20270720T150000');
+	});
+	it('reads an offsetless occurrence update in the zone of its series', async () => {
+		const data = buildICalEvent({
+			...input,
+			start: '2027-07-20T10:00:00',
+			end: '2027-07-20T11:00:00',
+			timezone: 'America/New_York',
+			rrule: 'FREQ=WEEKLY;COUNT=3',
+		});
+		const f = fixture({ [eventUrl]: data });
+		await f.run('update', {
+			eventUrl,
+			recurrenceId: '2027-07-27T14:00:00.000Z',
+			start: '2027-07-27T15:00:00',
+			end: '2027-07-27T16:00:00',
+		});
+		expect(f.store[eventUrl]).toContain('DTSTART;TZID=America/New_York:20270727T150000');
+	});
+	it('keeps upsert times in the workflow zone whatever zone is stored', async () => {
+		const f = fixture({
+			[eventUrl]: buildICalEvent({ ...input, timezone: 'America/New_York' }),
+		});
+		await f.run('upsert', {
+			externalId: 'e',
+			summary: 'Synced',
+			start: '2027-07-20T15:00:00',
+			end: '2027-07-20T16:00:00',
+		});
+		expect(f.store[eventUrl]).toContain('DTSTART;TZID=Europe/Berlin:20270720T150000');
+	});
+	const weekly = (start: string, end: string, extra = {}) => ({
+		externalId: 'weekly',
+		summary: 'Weekly',
+		start,
+		end,
+		additionalFields: { rrule: 'FREQ=WEEKLY;COUNT=2', ...extra },
+	});
+	it.each(['create', 'upsert'])(
+		'keeps the local time of a new series across DST on %s',
+		async (op) => {
+			const f = fixture({});
+			await f.run(op, weekly('2027-03-24T10:00:00+01:00', '2027-03-24T11:00:00+01:00'));
+			const items = await f.run('getAll', {
+				timeMin: '2027-03-23T00:00:00Z',
+				timeMax: '2027-04-10T00:00:00Z',
+			});
+			expect(items.map((x) => [x.startLocal, x.endLocal])).toEqual([
+				['2027-03-24T10:00:00+01:00', '2027-03-24T11:00:00+01:00'],
+				['2027-03-31T10:00:00+02:00', '2027-03-31T11:00:00+02:00'],
+			]);
+		},
+	);
+	it.each([
+		['UTC', '2027-03-24T10:00:00Z', '2027-03-24T11:00:00Z', {}, 'DTSTART:20270324T100000Z'],
+		[
+			'an offset from elsewhere',
+			'2027-03-24T10:00:00+09:00',
+			'2027-03-24T11:00:00+09:00',
+			{},
+			'DTSTART:20270324T010000Z',
+		],
+		[
+			'a selected zone',
+			'2027-03-24T10:00:00+01:00',
+			'2027-03-24T11:00:00+01:00',
+			{ timezone: 'Africa/Lagos' },
+			'DTSTART;TZID=Africa/Lagos:20270324T100000',
+		],
+		[
+			'all-day dates',
+			'2027-03-24T00:00:00+01:00',
+			'2027-03-24T00:00:00+01:00',
+			{ allDay: true },
+			'DTSTART;VALUE=DATE:20270324',
+		],
+	])('does not guess a series zone for %s', async (_name, start, end, extra, expected) => {
+		const f = fixture({});
+		await f.run('create', weekly(start, end, extra));
+		expect(f.writes[0].body).toContain(expected);
+	});
+	it('still stores a single event with an offset in UTC', async () => {
+		const f = fixture({});
+		await f.run('create', { ...input, additionalFields: {} });
+		expect(f.writes[0].body).toContain('DTSTART:20270322T080000Z');
+	});
+	it('does not rezone an existing UTC series with exceptions on a repeated upsert', async () => {
+		const data = buildICalEvent({ ...input, uid: 'weekly', rrule: 'FREQ=WEEKLY;COUNT=2' }).replace(
+			'END:VEVENT',
+			'EXDATE:20270329T080000Z\r\nEND:VEVENT',
+		);
+		const f = fixture({ [eventUrl]: data });
+		await f.run('upsert', { ...weekly(input.start, input.end), entireSeries: true });
+		expect(f.store[eventUrl]).toContain('DTSTART:20270322T080000Z');
+		expect(f.store[eventUrl]).toContain('SUMMARY:Weekly');
+	});
 	it('protects cancelled instances while allowing title edits', async () => {
 		const data = series.replace(
 			'END:VEVENT',

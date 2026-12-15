@@ -244,6 +244,31 @@ try {
 	const updates = (await poll())[0].map((item) => item.json.uid);
 	assert.ok(updates.includes(flightId) && updates.includes(summer.uid));
 	console.log('Protected series, mixed timezones, workflow defaults and batched polling OK');
+
+	const [abroad] = await run('create', {
+		summary: 'New York',
+		start: '2027-07-21T10:00:00',
+		end: '2027-07-21T11:00:00',
+		additionalFields: { timezone: 'America/New_York' },
+	});
+	const [later] = await run('update', {
+		eventUrl: abroad.url,
+		start: '2027-07-21T15:00:00',
+		end: '2027-07-21T16:00:00',
+		returnFullEvent: true,
+	});
+	assert.equal(later.startLocal, '2027-07-21T15:00:00-04:00');
+	const [weekly] = await run('create', {
+		summary: 'Weekly',
+		start: '2027-03-24T16:00:00+01:00',
+		end: '2027-03-24T17:00:00+01:00',
+		additionalFields: { rrule: 'FREQ=WEEKLY;COUNT=2' },
+	});
+	assert.deepEqual(
+		(await run('getAll', window)).filter((x) => x.uid === weekly.uid).map((x) => x.startLocal),
+		['2027-03-24T16:00:00+01:00', '2027-03-31T16:00:00+02:00'],
+	);
+	console.log('Stored event zones and new series across DST OK');
 } finally {
 	for (const url of calendars)
 		assert.ok((await request('', { method: 'DELETE', url })).statusCode < 300);

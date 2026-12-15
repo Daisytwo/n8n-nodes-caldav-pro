@@ -503,7 +503,7 @@ export const eventFields: INodeProperties[] = [
 				default: '',
 				placeholder: 'Europe/Berlin',
 				description:
-					'IANA timezone identifier, e.g. "Europe/Berlin". When Start/End carry no offset they are read as wall-clock times in this zone, so the correct summer or winter offset is applied for you. Without an offset or a selected zone, Start and End use the workflow time zone. To change the zone, supply both Start and End.',
+					'IANA timezone identifier, e.g. "Europe/Berlin". When Start/End carry no offset they are read as wall-clock times in this zone, so the correct summer or winter offset is applied for you. Without an offset or a selected zone, Create uses the workflow time zone. Update uses the zone stored with the event, or the workflow time zone if it has none. Set this for recurring events, so they keep their local time when the clocks change. To change the zone, supply both Start and End.',
 			},
 			{
 				displayName: 'UID',
