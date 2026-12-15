@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.2.1] - 2026-12-15
+
 ### Fixed
 
 - **Update reads a time without an offset in the zone stored with the event.** Since 4.2.0 it used the workflow zone, so changing a New York event to 15:00 from a Berlin workflow stored 15:00 in Berlin. Events without a usable zone still use the workflow zone. Create or Update is unchanged: the same input always means the same time.
