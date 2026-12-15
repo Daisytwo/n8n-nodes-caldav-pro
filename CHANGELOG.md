@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.1.0-rc.2] - 2026-12-15
+
+- Integrate Preview Invitation and Apply Invitation from the 3.6 development branch with the 4.1 event actions. Both existing version 1 workflows and version 2 nodes can review IMAP invitations.
+- Check exact UIDs, organizer, revision, overlapping slots and conditional calendar writes. Support single occurrence changes and cancellations.
+- Apply the existing Dry Run and Return Full Event options to reviewed changes.
+- Exercise the invitation workflow against disposable CalDAV instances. Include an installable tarball in the package job.
+
 ## [4.1.0-rc.1] - 2026-12-14
 
 ### Added

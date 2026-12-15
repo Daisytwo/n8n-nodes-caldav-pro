@@ -28,7 +28,9 @@ const request = async (_name, { method, url, body, headers }) => {
 };
 const calendars = [];
 const state = {};
+const history = {};
 const ctx = {
+	getWorkflowStaticData: () => history,
 	getNode: () => ({ name: 'Test', type: 'calDav', typeVersion: 1, id: 'a' }),
 	getCredentials: async () => credentials,
 	getInputData: () => [{ json: {} }],
@@ -146,6 +148,56 @@ try {
 	assert.equal(done.status, 'COMPLETED');
 	await run('deleteTask', { ...task, taskUrl: todo.url });
 	console.log('Task creation, listing, completion and deletion OK');
+
+	const uid = randomUUID();
+	const invitationIcs = [
+		'BEGIN:VCALENDAR',
+		'VERSION:2.0',
+		'PRODID:-//Test//EN',
+		'METHOD:REQUEST',
+		'BEGIN:VEVENT',
+		'UID:' + uid,
+		'ORGANIZER:mailto:demo@example.test',
+		'SEQUENCE:1',
+		'DTSTAMP:20260915T100000Z',
+		'DTSTART:20370601T120000Z',
+		'DTEND:20370601T124500Z',
+		'SUMMARY:Calendar review',
+		'END:VEVENT',
+		'END:VCALENDAR',
+		'',
+	].join('\r\n');
+	const review = async (ics) => (await run('previewInvitation', { invitationIcs: ics }))[0];
+	const apply = async (plan, options = {}) =>
+		(
+			await run('applyInvitation', {
+				invitationIcs: plan.invitationIcs,
+				reviewId: plan.reviewId,
+				approved: true,
+				...options,
+			})
+		)[0];
+	const plan = await review(invitationIcs);
+	assert.equal(plan.action, 'create');
+	assert.equal((await apply(plan, { approved: false })).status, 'declined');
+	assert.equal((await apply(plan, { dryRun: true })).changesApplied, false);
+	assert.equal((await review(invitationIcs)).action, 'create');
+	const saved = await apply(plan, { returnFullEvent: true });
+	assert.equal(saved.uid, uid);
+	assert.equal(saved.summary, 'Calendar review');
+	assert.equal((await review(invitationIcs)).reason, 'alreadyCurrent');
+	const updated = invitationIcs
+		.replace('SEQUENCE:1', 'SEQUENCE:2')
+		.replace('Calendar review', 'Updated meeting');
+	const revision = await review(updated);
+	assert.equal(revision.action, 'update');
+	assert.equal((await apply(revision, { returnFullEvent: true })).summary, 'Updated meeting');
+	const removal = await review(updated.replace('METHOD:REQUEST', 'METHOD:CANCEL'));
+	assert.equal(removal.action, 'delete');
+	assert.equal((await apply(removal, { allowDelete: true, dryRun: true })).status, 'dryRun');
+	assert.equal((await apply(removal, { allowDelete: true })).applied, true);
+	assert.equal((await review(invitationIcs)).reason, 'previouslyCancelled');
+	console.log('Invitation approval, dry run, readback, update and cancellation OK');
 } finally {
 	for (const url of calendars)
 		assert.ok((await request('', { method: 'DELETE', url })).statusCode < 300);

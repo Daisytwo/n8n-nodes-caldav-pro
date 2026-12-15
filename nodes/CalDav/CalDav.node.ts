@@ -20,6 +20,7 @@ import {
 import { readEvents, profile, present } from './transport/query';
 import { readWindow } from './helpers/window';
 import { checkedUrl, locateEvent } from './helpers/write';
+import { syncInvitation } from './actions/invitation';
 import { writeEvent } from './actions/writeEvent';
 import { tasks } from './actions/tasks';
 import { availability } from './actions/availability';
@@ -265,6 +266,16 @@ export class CalDav implements INodeType {
 					if (resource === 'task') {
 						for (const json of await tasks(this, i, calUrlNormalised, operation))
 							returnData.push({ json, pairedItem: { item: i } });
+					} else if (operation === 'previewInvitation' || operation === 'applyInvitation') {
+						const json = await syncInvitation(
+							this,
+							i,
+							serverUrl,
+							username,
+							calUrlNormalised,
+							operation === 'applyInvitation',
+						);
+						returnData.push({ json, pairedItem: { item: i } });
 					} else if (operation === 'get') {
 						const { uid, eventUrl } = await locateEvent.call(this, i, calUrlNormalised, serverUrl);
 

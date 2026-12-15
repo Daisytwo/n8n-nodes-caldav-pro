@@ -7,7 +7,7 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError } from 'n8n-workflow';
-import { XMLParser } from 'fast-xml-parser';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { ParsedEtag } from '../types';
 export type RequestCtx = IExecuteFunctions | ILoadOptionsFunctions | IPollFunctions;
 
@@ -144,9 +144,12 @@ export async function davRequest(
  * Extract href values from a WebDAV multistatus response XML. Each
  * d:response has one d:href identifying the resource it describes.
  */
-export function extractResponses(xml: string): any[] {
+export function extractResponses(xml: string, strict = false): any[] {
 	const parsed = xmlParser.parse(xml);
-	const root = parsed.multistatus ?? parsed['multistatus'];
+	if (strict && !Object.hasOwn(parsed, 'multistatus')) {
+		throw new Error('Invalid CalDAV multistatus response');
+	}
+	const root = parsed.multistatus;
 	if (!root) return [];
 	const responses = root.response;
 	if (responses == null) return [];
@@ -158,4 +161,27 @@ export function getFirstPropstat(resp: any): any {
 	if (!ps) return null;
 	const arr = Array.isArray(ps) ? ps : [ps];
 	return arr.find((p) => !p.status || /200/.test(p.status)) ?? arr[0];
+}
+
+// A missing or unreadable result must never look like an empty calendar at write time.
+export function invitationResources(xml: string, calendar: string) {
+	if (XMLValidator.validate(xml) !== true) throw new Error('Invalid CalDAV multistatus response');
+	return extractResponses(xml, true).map((r) => {
+		const part = getFirstPropstat(r);
+		const data = part?.prop?.['calendar-data'];
+		const raw = typeof data === 'string' ? data : data?.['#text'];
+		if (!raw || !r.href || (part.status && !/\s200\b/.test(part.status))) {
+			throw new Error('Incomplete CalDAV calendar query');
+		}
+		const url = absoluteUrl(r.href, calendar, SERVER_HREF);
+		if (
+			!url.startsWith(calendar) ||
+			new URL(url).href !== url ||
+			url === calendar ||
+			url.slice(calendar.length).includes('/')
+		) {
+			throw new Error('Unexpected calendar resource URL');
+		}
+		return { url, raw: String(raw), etag: ifMatchHeader(part.prop.getetag) };
+	});
 }

@@ -1,4 +1,10 @@
-# Test matrix for 4.1.0-rc.1
+# Testing 4.1.0-rc.2
+
+The provider suite now also checks invitation preview, rejected approval, dry runs for creation and deletion, confirmed readback, duplicate handling, update, cancellation and suppression of stale replays. The [provider workflow](../.github/workflows/providers.yml) runs these checks on Radicale and Nextcloud. See the run for the specific commit for results.
+
+The [IMAP AI integration suite](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/scripts/caldav.mjs) uses a local GreenMail mailbox and a separate Radicale store. It checks approvals with simulated decisions. No external accounts are required.
+
+## Previous test matrix for 4.1.0-rc.1
 
 The provider test runs the compiled node and trigger with an n8n context adapter and real HTTP requests. It creates two uniquely named calendars on a disposable loopback instance, then removes only those collections. It does not use a production account.
 
