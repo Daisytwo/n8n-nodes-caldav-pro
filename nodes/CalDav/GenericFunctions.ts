@@ -1,7 +1,9 @@
 // Public entry point retained for smoke-test.js and existing consumers.
 import type { IExecuteFunctions } from 'n8n-workflow';
 import { XMLValidator } from 'fast-xml-parser';
+import ICAL from 'ical.js';
 import type { CalDavEvent } from './types';
+import { calendarDiagnostic } from './CalendarDiagnostics';
 import {
 	type RequestCtx,
 	absoluteUrl,
@@ -60,9 +62,10 @@ export function buildUidQueryReport(uid: string, includeData = false): string {
  *
  * Order of preference:
  *   1. an explicit URL, as returned in the "url" field of every read operation
- *   2. a UID lookup via calendar-query
+ *   2. a UID lookup via calendar-query, matched on the complete UID
  *   3. the historical <uid>.ics convention, so servers that reject the query
- *      still work for events this node wrote
+ *      still work for events this node wrote. The caller has to check the UID
+ *      of whatever it finds there.
  */
 export async function resolveEventUrl(
 	this: RequestCtx,
@@ -75,26 +78,49 @@ export async function resolveEventUrl(
 	if (explicit) return absoluteUrl(explicit, serverUrl || calendarUrl, 'Event URL');
 
 	const logger = (this as IExecuteFunctions).logger;
+	const matches = new Set<string>();
 	if (uid) {
 		try {
-			const resp = await davRequest.call(this, 'REPORT', calendarUrl, buildUidQueryReport(uid), {
-				Depth: '1',
-				'Content-Type': 'application/xml; charset=utf-8',
-			});
-			const hrefs = extractResponses(resp.body)
-				.map((r) => r.href)
-				.filter(Boolean)
-				.map(String);
-			if (hrefs.length > 1) {
-				logger?.debug(`[CalDAV] UID ${uid} matched ${hrefs.length} resources; using the first`);
+			const { body } = await davRequest.call(
+				this,
+				'REPORT',
+				calendarUrl,
+				buildUidQueryReport(uid, true),
+				{ Depth: '1', 'Content-Type': 'application/xml; charset=utf-8' },
+			);
+			for (const row of extractResponses(body)) {
+				// text-match is a substring search: asking for "meeting" also returns
+				// "team-meeting". Compare the stored UID, and let no unrelated or
+				// unreadable row decide the outcome for the event we want.
+				try {
+					if (!row.href) continue;
+					const url = absoluteUrl(String(row.href), serverUrl || calendarUrl, SERVER_HREF);
+					const data = getFirstPropstat(row)?.prop?.['calendar-data'];
+					const raw =
+						(typeof data === 'string' ? data : data?.['#text']) ||
+						(await davRequest.call(this, 'GET', url, undefined, { Accept: 'text/calendar' })).body;
+					if (storedUid(raw) === uid) matches.add(url);
+				} catch (e) {
+					logger?.debug(`[CalDAV] skipped a UID lookup result: ${calendarDiagnostic(e).cause}`);
+				}
 			}
-			if (hrefs.length) return absoluteUrl(hrefs[0], serverUrl || calendarUrl, SERVER_HREF);
-			logger?.debug(`[CalDAV] UID ${uid} not found by query; falling back to <uid>.ics`);
+			if (!matches.size) logger?.debug('[CalDAV] UID not found by query; trying <uid>.ics');
 		} catch (e) {
-			logger?.debug(`[CalDAV] UID lookup failed (${(e as Error).message}); falling back`);
+			logger?.debug(`[CalDAV] UID lookup failed: ${calendarDiagnostic(e).cause}; trying <uid>.ics`);
 		}
+		if (matches.size > 1)
+			throw new Error('Multiple events have the same UID. Use the Event URL to select one.');
+		if (matches.size) return [...matches][0];
 	}
 	return `${calendarUrl}${encodeURIComponent(uid)}.ics`;
+}
+
+/** The UID of a stored event. Works even if its dates cannot be read. */
+function storedUid(raw: string): string | undefined {
+	const uid = new ICAL.Component(ICAL.parse(raw))
+		.getFirstSubcomponent('vevent')
+		?.getFirstPropertyValue('uid');
+	return uid ? String(uid) : undefined;
 }
 
 /**

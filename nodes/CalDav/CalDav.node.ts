@@ -20,7 +20,6 @@ import {
 import { readEvents, profile, present } from './transport/query';
 import { readWindow } from './helpers/window';
 import { checkedUrl, locateEvent } from './helpers/write';
-import { exactUid } from './transport/exactUid';
 import { syncInvitation } from './actions/invitation';
 import { writeEvent } from './actions/writeEvent';
 import { tasks } from './actions/tasks';
@@ -278,22 +277,18 @@ export class CalDav implements INodeType {
 						);
 						returnData.push({ json, pairedItem: { item: i } });
 					} else if (operation === 'get') {
-						const requested = String(this.getNodeParameter('uid', i, '')).trim();
-						const explicit = String(this.getNodeParameter('eventUrl', i, '')).trim();
-						const { uid, eventUrl } =
-							requested && !explicit
-								? { uid: requested, eventUrl: await exactUid(this, calUrlNormalised, requested) }
-								: await locateEvent.call(this, i, calUrlNormalised, serverUrl);
-						if (!eventUrl)
-							throw new NodeOperationError(
-								this.getNode(),
-								'Event UID was not found in this calendar.',
-								{ itemIndex: i },
-							);
+						const { uid, eventUrl } = await locateEvent.call(this, i, calUrlNormalised, serverUrl);
 
-						const resp = await davRequest.call(this, 'GET', eventUrl, undefined, {
-							Accept: 'text/calendar',
-						});
+						const resp = await davRequest
+							.call(this, 'GET', eventUrl, undefined, { Accept: 'text/calendar' })
+							.catch((error) => {
+								if (!uid || error.httpCode !== '404') throw error;
+								throw new NodeOperationError(
+									this.getNode(),
+									'Event UID was not found in this calendar.',
+									{ itemIndex: i },
+								);
+							});
 						const parsed = parseICalEvent(
 							resp.body,
 							eventUrl,
