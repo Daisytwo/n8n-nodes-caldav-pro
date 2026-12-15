@@ -92,6 +92,14 @@ export function absoluteUrl(href: string, baseUrl: string, field = 'The URL'): s
 	return `${base.origin}${href.startsWith('/') ? '' : '/'}${href}`;
 }
 
+/**
+ * A resource's file name, for log messages. The rest of the URL stays out of the
+ * log because providers put the account name in the path.
+ */
+export function resourceName(url: string): string {
+	return url.split(/[?#]/)[0].split('/').filter(Boolean).pop() ?? '';
+}
+
 /** Where an href in a multistatus response came from, for error messages. */
 export const SERVER_HREF = 'A URL returned by the CalDAV server';
 
