@@ -9,7 +9,7 @@ Drop it into a workflow to read, create, update, or delete calendar events — o
 
 [Deutsche Anleitung](README.de.md) · [Six example workflows](examples/) · [Editor screenshots](docs/screens.md) · [Test matrix](docs/testing.md)
 
-### Upgrading to 4.2.0
+### Upgrading to 4.2.1
 
 Check the **workflow time zone** before upgrading. An event time without a UTC offset or an explicit time zone now uses the workflow zone. For example, 14:00 in Europe/Berlin in July corresponds to 12:00 UTC. Supply both Start and End when changing Timezone or All Day. When reading a flight, the departure and arrival can use different time zones.
 
@@ -61,7 +61,7 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 
 ### Review an IMAP invitation
 
-Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.2.0](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.1](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.2.1](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
 
 1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
 2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.
@@ -100,7 +100,7 @@ Moving a single occurrence creates a detached event with a fresh UID, then exclu
 
 ### CalDAV Trigger
 
-Select a calendar and a poll interval. Changes use sync-collection where supported and fall back to an ETag listing. The trigger fetches up to 100 changed resources per calendar-multiget request. It falls back to individual reads for missing data or unsupported servers. An unreadable event produces a warning and is retried when its ETag changes. The initial poll establishes a baseline unless Emit Existing Events is enabled. Manual runs preview existing events and never advance the saved snapshot. Changes refer to resources, including entire series. Deletions carry the previous UID and URL.
+Select a calendar and a poll interval. Changes use sync-collection where supported and fall back to an ETag listing. The trigger fetches up to 100 changed resources per calendar-multiget request. It falls back to individual reads for missing data or unsupported servers. An unreadable event produces a warning and is retried when its ETag changes. An event the server lists but refuses to return (403, 404 or 410) produces one warning, does not hold back other changes and is retried on every poll. Log messages name the file, not the full URL. The initial poll establishes a baseline unless Emit Existing Events is enabled. Manual runs preview existing events and never advance the saved snapshot. Changes refer to resources, including entire series. Deletions carry the previous UID and URL.
 
 For Starts Soon and Ends Soon, poll more frequently than the configured lead time. Each reminder is keyed by UID, original slot and boundary time. The state lives in workflow static data. Missed intervals and failed workflow executions can cause lost or repeated notifications.
 

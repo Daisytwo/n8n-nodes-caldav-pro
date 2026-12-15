@@ -5,6 +5,7 @@ import {
 	davRequest,
 	discoverCalendars,
 	parseCalendarQueryResponse,
+	resourceName,
 	resolveDefaultCalendar,
 	type CalDavEvent,
 } from '../GenericFunctions';
@@ -122,7 +123,7 @@ export async function query(
 					availability || policy === 'stop'
 						? undefined
 						: (resource) => {
-								ctx.logger?.warn?.('Skipping invalid calendar object: ' + resource);
+								ctx.logger?.warn?.('Skipping invalid calendar object: ' + resourceName(resource));
 								warnings.push({
 									calendar: name || url,
 									url: resource,

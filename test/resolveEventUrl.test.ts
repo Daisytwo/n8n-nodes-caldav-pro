@@ -9,11 +9,15 @@ import {
 const CAL = 'https://example.com/calendars/user/work/';
 const SERVER = 'https://example.com/';
 
-function multistatus(...hrefs: string[]): string {
-	return `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${hrefs
+const event = (uid: string) =>
+	`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART:20260420T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+
+/** A UID query result. A row without a UID stands for a server that omits the data. */
+function multistatus(...rows: Array<[href: string, uid?: string]>): string {
+	return `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${rows
 		.map(
-			(h) =>
-				`<d:response><d:href>${h}</d:href><d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop><d:getetag>"e"</d:getetag></d:prop></d:propstat></d:response>`,
+			([href, uid]) =>
+				`<d:response><d:href>${href}</d:href><d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop><d:getetag>"e"</d:getetag>${uid ? `<c:calendar-data>${event(uid)}</c:calendar-data>` : ''}</d:prop></d:propstat></d:response>`,
 		)
 		.join('')}</d:multistatus>`;
 }
@@ -85,7 +89,9 @@ describe('resolveEventUrl', () => {
 
 	it('finds the real resource name via a UID query', async () => {
 		// The whole point of P0-4: the file is not named after the UID.
-		const c = ctx(() => ok(multistatus('/calendars/user/work/20260420T090000-4711@apple.ics')));
+		const c = ctx(() =>
+			ok(multistatus(['/calendars/user/work/20260420T090000-4711@apple.ics', 'series-uid'])),
+		);
 		const url = await resolveEventUrl.call(c as any, CAL, 'series-uid', undefined, SERVER);
 		expect(url).toBe('https://example.com/calendars/user/work/20260420T090000-4711@apple.ics');
 		expect(c.calls[0].method).toBe('REPORT');
@@ -111,11 +117,41 @@ describe('resolveEventUrl', () => {
 		expect(url).toBe(`${CAL}a%20b%2Fc%3Fd.ics`);
 	});
 
-	it('takes the first match and notes the ambiguity', async () => {
-		const c = ctx(() => ok(multistatus('/cal/one.ics', '/cal/two.ics')));
+	it('matches the complete UID, not the first row', async () => {
+		const c = ctx(() => ok(multistatus(['/cal/one.ics', 'old-dup'], ['/cal/two.ics', 'dup'])));
 		const url = await resolveEventUrl.call(c as any, CAL, 'dup', undefined, SERVER);
-		expect(url).toBe('https://example.com/cal/one.ics');
-		expect(c.logger.debug).toHaveBeenCalledWith(expect.stringContaining('matched 2'));
+		expect(url).toBe('https://example.com/cal/two.ics');
+	});
+
+	it('refuses to choose between two events with the same UID', async () => {
+		const c = ctx(() => ok(multistatus(['/cal/one.ics', 'dup'], ['/cal/two.ics', 'dup'])));
+		await expect(resolveEventUrl.call(c as any, CAL, 'dup', undefined, SERVER)).rejects.toThrow(
+			'Multiple events have the same UID',
+		);
+	});
+
+	it('reads the event itself if the server omits the calendar data', async () => {
+		const c = ctx((o) =>
+			o.method === 'GET'
+				? ok(event(o.url.endsWith('two.ics') ? 'dup' : 'old-dup'))
+				: ok(multistatus(['/cal/one.ics'], ['/cal/two.ics'])),
+		);
+		const url = await resolveEventUrl.call(c as any, CAL, 'dup', undefined, SERVER);
+		expect(url).toBe('https://example.com/cal/two.ics');
+	});
+
+	it('never follows a row to another host', async () => {
+		const c = ctx(() => ok(multistatus(['https://evil.example.net/x.ics'])));
+		const url = await resolveEventUrl.call(c as any, CAL, 'dup', undefined, SERVER);
+		expect(url).toBe(`${CAL}dup.ics`);
+		expect(c.calls).toHaveLength(1);
+	});
+
+	it('keeps URLs out of the debug log', async () => {
+		const c = ctx(() => ({ statusCode: 403, body: 'forbidden', headers: {} }));
+		await resolveEventUrl.call(c as any, CAL, 'legacy-uid', undefined, SERVER);
+		expect(c.logger.debug).toHaveBeenCalled();
+		expect(JSON.stringify(c.logger.debug.mock.calls)).not.toMatch(/example\.com|calendars\/user/);
 	});
 });
 

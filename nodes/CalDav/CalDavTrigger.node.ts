@@ -13,6 +13,7 @@ import {
 	davRequest,
 	discoverCalendars,
 	parseCalendarQueryResponse,
+	resourceName,
 	simplifyEvent,
 } from './GenericFunctions';
 import { dayAt, dayMs } from './helpers/window';
@@ -131,7 +132,8 @@ export class CalDavTrigger implements INodeType {
 				to,
 				zone,
 				true,
-				(resource) => this.logger?.warn?.('Skipping invalid calendar object: ' + resource),
+				(resource) =>
+					this.logger?.warn?.('Skipping invalid calendar object: ' + resourceName(resource)),
 			)) {
 				if (event.status?.toUpperCase() === 'CANCELLED') continue;
 				const date = mode === 'starts' ? event.start : event.end;

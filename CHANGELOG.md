@@ -6,10 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.2.1] - 2026-12-15
+
 ### Fixed
 
 - **Update reads a time without an offset in the zone stored with the event.** Since 4.2.0 it used the workflow zone, so changing a New York event to 15:00 from a Berlin workflow stored 15:00 in Berlin. Events without a usable zone still use the workflow zone. Create or Update is unchanged: the same input always means the same time.
 - **A new recurring event keeps its local time when the clocks change.** A start with an offset but no Timezone was stored in UTC, which moved later occurrences by an hour. If the offset matches the workflow zone on that date, the series is now stored in that zone. Other offsets and times ending in Z stay in UTC, and existing series are not converted.
+- **Get, Update, Delete, Move, Duplicate, Respond and Export find an event by its complete UID.** A similar UID listed first made all of them except Get stop with "Stored UID does not match". Two events with the same UID are refused, so use the Event URL for those.
+- **Get by UID tries `<uid>.ics` again** if the server rejects UID queries. 4.2.0 had dropped this.
+- **The trigger reads events one by one if calendar-multiget fails**, whatever the error. Only 401, 429, 502, 503, 504 and connection errors end the poll. In 4.2.0 a plain 500 stopped the trigger for good.
+- **One refused event no longer stops the trigger.** An event that answers 403, 404 or 410 is logged once, the others are reported, and it is retried on every poll.
+- **Log messages name the file of a skipped event, not its URL**, which can contain the account name.
 
 ## [4.2.0] - 2026-12-15
 
