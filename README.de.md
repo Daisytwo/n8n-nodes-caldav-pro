@@ -2,7 +2,7 @@
 
 Mit CalDAV Pro kannst du Termine und Aufgaben verwalten, freie Zeiten über mehrere Kalender suchen und Workflows bei Änderungen starten. Für Kalenderabos gibt es eine eigene, schreibgeschützte ICS-Ressource.
 
-**Version 4.1.0-rc.1** ist eine Vorabversion. Teste sie zuerst in einer separaten n8n-Instanz mit zwei Testkalendern. Die Anbieterprüfungen stehen [in der Testübersicht](docs/testing.md). Weitere Details findest du im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
+**Version 4.1.0-rc.2** ist eine Vorabversion. Teste sie zuerst in einer separaten n8n-Instanz mit zwei Testkalendern. Die Anbieterprüfungen stehen [in der Testübersicht](docs/testing.md). Weitere Details findest du im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
 
 ## Installation aus dem Testpaket
 
@@ -11,7 +11,7 @@ Bei einer selbst gehosteten Instanz mit persistentem n8n-Datenverzeichnis kannst
 ```bash
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install --omit=dev /pfad/n8n-nodes-caldav-pro-4.1.0-rc.1.tgz
+npm install --omit=dev /pfad/n8n-nodes-caldav-pro-4.1.0-rc.2.tgz
 ```
 
 Starte die Testinstanz danach neu. Für eine Installation aus dem Quellcode brauchst du Node.js 22 oder 24. Führe im Projektordner `npm ci`, `npm run build` und `npm pack` aus.
@@ -36,6 +36,19 @@ Starte die Testinstanz danach neu. Für eine Installation aus dem Quellcode brau
 | Task | Einzelne VTODO-Aufgaben erstellen, auflisten, ändern, abschließen und löschen |
 | ICS Feed | Externe Abonnements mit dem separaten Zugang **ICS Feed API** durchsuchen |
 | CalDAV Trigger | Auf Änderungen, bevorstehende Startzeiten und bevorstehende Endzeiten reagieren |
+
+## Kalendereinladungen aus IMAP prüfen
+
+Installiere **CalDAV Pro 4.1.0-rc.2** und **IMAP AI 1.0.0-rc.1** aus den GitHub-Actions-Archiven der beiden Daisytwo-Projekte. Das gleichnamige IMAP-Paket auf npm gehört zu einem anderen Projekt. In CalDAV Pro 4.1.0-rc.1 fehlen die beiden Freigabeoperationen.
+
+1. Importiere die [IMAP-Vorlage](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) in einer Testinstanz. Richte IMAP, CalDAV und SMTP ein. Verwende feste eigene Adressen für die Freigabe. Wähle für beide Kalenderschritte denselben Zugang und Zielkalender.
+2. **Prepare CalDAV Sync** gruppiert die Einladung und ihre Serienausnahmen nach UID. **Event → Preview Invitation** prüft alle sichtbaren Kalender. Du siehst Änderungen, Überschneidungen und die bisherige Version. Bei unvollständigen Abfragen wird nichts geschrieben.
+3. Prüfe Absender, Organisator und Zeitangaben. Die in der Einladung genannte Adresse beweist keine Identität. Verknüpfe **Approved** ausschließlich mit der Antwort des Prüfers. Übernimm `reviewId` und `invitationIcs` aus genau dieser Vorschau.
+4. Aktiviere zum Testen **Dry Run** bei **Apply Invitation**. Auch mit Freigabe bleibt der Kalender dabei unverändert. Ohne Testmodus prüft die Node den Kalender erneut und speichert nur den geprüften Stand. **Return Full Event** liest nach dem Schreiben den gespeicherten Termin zurück.
+
+Der Abgleich bearbeitet nur verwaltete Kopien mit passender UID und Organisatoradresse. Er verschickt keine Antworten an Teilnehmer. Bei einer Absage für eine Wiederholung bleibt die Serie erhalten. Für das Löschen des gesamten Kalendereintrags ist **Allow Delete** erforderlich, bei Serien zusätzlich **Entire Series**. Die IMAP-Vorlage erlaubt diese Aktionen nach Freigabe. Sie überspringt Überschneidungen und doppelte UIDs in mehreren Kalendern.
+
+Die Konfliktprüfung für tägliche, wöchentliche, monatliche und jährliche Serien umfasst 366 Tage ab dem ersten Termin oder dem heutigen UTC-Tag, falls die Serie bereits begonnen hat. Geänderte Einzeltermine werden am neuen Zeitpunkt geprüft. Hochfrequente Regeln und Änderungen ab einem Stichtag mit THISANDFUTURE erfordern eine manuelle Prüfung.
 
 ## Schreibvorgänge prüfen
 

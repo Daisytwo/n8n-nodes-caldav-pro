@@ -2,7 +2,17 @@ import type { INodeProperties } from 'n8n-workflow';
 
 const reads = ['getAll', 'getNext', 'search'];
 const avail = ['check', 'busy', 'conflicts', 'slots'];
-const writes = ['create', 'update', 'delete', 'move', 'upsert', 'import', 'respond', 'duplicate'];
+const writes = [
+	'applyInvitation',
+	'create',
+	'update',
+	'delete',
+	'move',
+	'upsert',
+	'import',
+	'respond',
+	'duplicate',
+];
 const taskWrites = ['createTask', 'edit', 'complete', 'deleteTask'];
 type Scope = Record<string, string[]>;
 const event = (...operation: string[]) => ({ resource: ['event'], operation });

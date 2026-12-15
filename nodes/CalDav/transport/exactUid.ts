@@ -12,7 +12,7 @@ import {
 
 // CalDAV text-match is a substring search. Never patch a near match.
 export async function exactUid(ctx: IExecuteFunctions, calendar: string, uid: string) {
-	const query = buildUidQueryReport(uid).replace('<d:getetag/>', '<d:getetag/><c:calendar-data/>');
+	const query = buildUidQueryReport(uid, true);
 	const { body } = await davRequest.call(ctx, 'REPORT', calendar, query, { Depth: '1' });
 	if (XMLValidator.validate(body) !== true || !Object.hasOwn(xmlParser.parse(body), 'multistatus'))
 		throw new Error('UID lookup failed');

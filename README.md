@@ -9,7 +9,7 @@ Drop it into a workflow to read, create, update, or delete calendar events — o
 
 [Deutsche Anleitung](README.de.md) · [Six example workflows](examples/) · [Editor screenshots](docs/screens.md) · [Test matrix](docs/testing.md)
 
-### Testing 4.1.0-rc.1
+### Testing 4.1.0-rc.2
 
 Build this preview with Node.js 22 or 24 using `npm ci`, `npm run build` and `npm pack`. Install the tarball in a separate self-hosted n8n instance. Restart the instance. Use disposable calendars for your first writes. The registry instructions below apply to published releases.
 
@@ -44,11 +44,27 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 | -------- | ----------------------------------------- | --------------------------------------------------- |
 | Calendar | Get Many                                                        | Lists every calendar available to the user                          |
 | Event | Create, Create or Update, Get, Get Many, Get Next, Search, Update, Move, Duplicate, Delete | Address by UID or URL. Use Occurrence or Entire Series for recurring changes. |
+| Event | Preview Invitation, Apply Invitation | Inspect an invitation and apply a reviewed change. |
 | Event | Import ICS, Export ICS, Respond | One calendar object per item. Respond changes an existing attendee’s PARTSTAT. |
 | Availability | Check Availability, Find Conflicts, Find Free Slots, Get Busy Times | Evaluate a selected calendar, additional calendars or all visible calendars. |
 | Task | Create, Get Many, Update, Complete, Delete | Non-recurring VTODO writes. Select a collection supporting VTODO. |
 | ICS Feed | Get Many, Get Next, Search | Read-only subscriptions. |
 | CalDAV Trigger | Calendar Changed, Event Created, Event Updated, Event Deleted, Event Starts Soon, Event Ends Soon | A separate polling node for one calendar. |
+
+### Review an IMAP invitation
+
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with **CalDAV Pro 4.1.0-rc.2** and IMAP AI **1.0.0-rc.1** or later. Use the two GitHub Actions tarballs. The IMAP package with the same name on the public npm registry belongs to a different project. The CalDAV 4.1.0-rc.1 preview lacks these two operations.
+
+1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
+2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.
+3. Review the action, the organizer, changes and dates. The organizer field is a claim in the invitation. Verify it independently. Pass the original ICS and review ID to **Apply Invitation** and map **Approved** to a trusted human decision. Keep this decision outside AI tools. The review ID detects changed input and calendar state. It cannot authenticate the reviewer.
+4. Approval causes a fresh check. A changed preview needs a new review. Writes use `If-None-Match` on create and `If-Match` on update or delete. A whole-series change requires **Entire Series**. Removing a resource requires **Allow Delete**. Conflicts block writes unless **Allow Conflicts** is explicitly set. Separate calendars cannot be updated in one transaction.
+
+For a rehearsal, enable **Dry Run** on **Apply Invitation**. After approval, the node repeats the checks and returns `changesApplied: false` without modifying the calendar. **Return Full Event** reads the new state after a successful write, except on delete. If this readback fails, check the calendar before retrying.
+
+**Scope.** The node stores personal copies, omitting attendees and incoming alarms. It sends no scheduling replies. Only copies marked by this integration with a matching organizer can be updated or removed. Newer SEQUENCE wins. At an equal sequence a newer DTSTAMP can replace a request. Cancellation of one occurrence produces an EXDATE. After an approved deletion, successful active executions remember the cancelled sequence for 366 days in workflow static data.
+
+**Limits.** Supply a single UID, a mailto organizer and REQUEST, PUBLISH or CANCEL in an ICS file of at most 2 MiB and 250 VEVENTs. Daily, weekly, monthly and yearly series are checked for 366 days starting at the first event or today (UTC), whichever is later. Single exceptions are checked at their new times. Conflicts use calendar-query results, ignore transparent and cancelled events, and treat end times as exclusive. Set the workflow time zone for all-day or floating times. Review high-frequency rules, THISANDFUTURE changes, series changes that would orphan exceptions and unmatched calendars manually. No free/busy service or attendee availability lookup is involved.
 
 ### Availability and time windows
 

@@ -30,14 +30,14 @@ export function escapeXml(value: string): string {
 }
 
 /**
- * A calendar-query that asks only which resource holds a given UID. No
- * calendar-data is requested — we want the href, not the event.
+ * Request calendar data for exact UID comparisons during invitation review.
+ * The original URL lookup needs only the href and ETag.
  */
-export function buildUidQueryReport(uid: string): string {
+export function buildUidQueryReport(uid: string, includeData = false): string {
 	return `<?xml version="1.0" encoding="utf-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:prop>
-    <d:getetag/>
+    <d:getetag/>${includeData ? '<c:calendar-data/>' : ''}
   </d:prop>
   <c:filter>
     <c:comp-filter name="VCALENDAR">
