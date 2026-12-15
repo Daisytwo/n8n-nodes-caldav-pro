@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { NodeOperationError, type IExecuteFunctions, type IDataObject } from 'n8n-workflow';
 import {
 	hasExplicitOffset,
+	zoneOffsetMinutes,
 	buildICalEvent,
 	davRequest,
 	etagValue,
@@ -25,27 +26,47 @@ import { exactUid } from '../transport/exactUid';
 
 const content = { 'Content-Type': 'text/calendar; charset=utf-8' };
 type Stored = Awaited<ReturnType<typeof davRequest>>;
-function fields(ctx: IExecuteFunctions, i: number) {
+function fields(ctx: IExecuteFunctions, i: number, keepStoredZone = false) {
 	const extra = ctx.getNodeParameter('additionalFields', i, {}) as IDataObject;
 	const text = (k: string) => String(ctx.getNodeParameter(k, i, '') ?? '');
 	const start = text('start').trim(),
 		end = text('end').trim();
+	const timezone = String(extra.timezone ?? '').trim() || undefined;
+	const workflowZone =
+		start && end && (!hasExplicitOffset(start) || !hasExplicitOffset(end))
+			? ctx.getTimezone()
+			: undefined;
 	return {
 		summary: text('summary') || undefined,
 		start: start || undefined,
 		end: end || undefined,
 		description: extra.description as string | undefined,
 		location: extra.location as string | undefined,
-		timezone:
-			String(extra.timezone ?? '').trim() ||
-			(start && end && (!hasExplicitOffset(start) || !hasExplicitOffset(end))
-				? ctx.getTimezone()
-				: undefined),
+		// An Update leaves the choice to the stored event. Create and Upsert describe
+		// the whole event, so the same input must always mean the same time.
+		timezone: timezone ?? (keepStoredZone ? undefined : workflowZone),
+		fallbackTimezone: workflowZone,
 		allDay: extra.allDay as boolean | undefined,
 		rrule: extra.rrule as string | undefined,
 		attendees: (extra.attendees as IDataObject)?.attendee as BuildEventInput['attendees'],
 		reminders: (extra.reminders as IDataObject)?.reminder as BuildEventInput['reminders'],
 	};
+}
+
+/**
+ * The zone a new series should repeat in when only an offset was given.
+ *
+ * An offset fixes one instant but not how the series behaves once the clocks
+ * change: stored in UTC, a 10:00 series created in winter shows 11:00 in summer. If the
+ * workflow zone has exactly this offset at the start, use its rules. Any other
+ * offset, and an explicit "Z", says nothing about a zone and stays in UTC.
+ */
+function seriesZone(start: string, zone: string): string | undefined {
+	const at = new Date(start);
+	if (!hasExplicitOffset(start) || /z$/i.test(start) || Number.isNaN(+at)) return;
+	const [, sign, hours, minutes] = /([+-])(\d{2}):?(\d{2})$/.exec(start)!;
+	const offset = (Number(hours) * 60 + Number(minutes)) * (sign === '-' ? -1 : 1);
+	return zoneOffsetMinutes(at, zone) === offset ? zone : undefined;
 }
 export async function writeEvent(
 	ctx: IExecuteFunctions,
@@ -185,6 +206,7 @@ export async function writeEvent(
 				? imported + '\r\n'
 				: buildICalEvent({
 						...input,
+						timezone: input.timezone ?? (input.rrule ? seriesZone(input.start!, zone) : undefined),
 						uid,
 						summary: input.summary!,
 						start: input.start!,
@@ -277,7 +299,7 @@ export async function writeEvent(
 			...(op === 'move' ? { moved: true } : { duplicated: true }),
 		});
 	}
-	const patch = fields(ctx, i);
+	const patch = fields(ctx, i, op === 'update');
 	if (Boolean(patch.start) !== Boolean(patch.end))
 		throw new Error('Start and End must be updated together.');
 	if (slot && patch.rrule !== undefined)

@@ -13,6 +13,10 @@ Drop it into a workflow to read, create, update, or delete calendar events — o
 
 Check the **workflow time zone** before upgrading. An event time without a UTC offset or an explicit time zone now uses the workflow zone. For example, 14:00 in Europe/Berlin in July corresponds to 12:00 UTC. Supply both Start and End when changing Timezone or All Day. When reading a flight, the departure and arrival can use different time zones.
 
+**Update** reads a time without an offset in the zone stored with the event and uses the workflow zone only if the event has none. **Create or Update** always uses the workflow zone.
+
+Set **Timezone** for recurring events. With an offset alone, such as `2027-03-24T10:00:00+01:00`, a new series is stored in the workflow zone if that zone has the same offset on the start date. Otherwise it is stored in UTC, and its local time shifts when the clocks change. Series that are already stored in UTC are not converted. Update Start, End and Timezone together to move one to a time zone.
+
 If a recurring event has exceptions or extra dates, changing the series start or recurrence rule could detach those dates. Edit one occurrence or reconcile the exceptions before changing the schedule. You can still update the series title.
 
 Install [CalDAV Pro](https://www.npmjs.com/package/n8n-nodes-caldav-pro) from [Community Nodes](#installation). For your first writes, use a test calendar and check the proposed changes with **Dry Run**.

@@ -1,6 +1,6 @@
 import ICAL from 'ical.js';
 import type { EventReminder } from '../types';
-import { applyDateRange } from './timezone';
+import { applyDateRange, isKnownZone } from './timezone';
 /* ─────────────── iCalendar build/parse helpers ─────────────── */
 
 export interface BuildEventInput {
@@ -138,6 +138,8 @@ export interface PatchEventInput {
 	location?: string;
 	allDay?: boolean;
 	timezone?: string;
+	/** Zone for times without an offset if the stored event names no usable one. */
+	fallbackTimezone?: string;
 	rrule?: string;
 	attendees?: Array<{ email: string; name?: string }>;
 	reminders?: EventReminder[];
@@ -171,7 +173,11 @@ export function applyPatchFields(vevent: any, patch: PatchEventInput) {
 		const existingAllDay = dtstart?.type === 'date';
 		const existingTz = dtstart?.getParameter('tzid') as string | undefined;
 		const allDay = patch.allDay ?? existingAllDay;
-		const tz = patch.timezone ?? existingTz;
+		const tz =
+			patch.timezone ??
+			(patch.fallbackTimezone && !(existingTz && isKnownZone(existingTz))
+				? patch.fallbackTimezone
+				: existingTz);
 		vevent.removeAllProperties('duration');
 		applyDateRange(vevent, patch.start, patch.end, allDay, tz);
 	}

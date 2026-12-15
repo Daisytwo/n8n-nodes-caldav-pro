@@ -69,7 +69,7 @@ export function localDateString(d: Date, tz: string): string {
 	return `${w.year}-${pad(w.month)}-${pad(w.day)}`;
 }
 
-function isKnownZone(tz: string): boolean {
+export function isKnownZone(tz: string): boolean {
 	try {
 		zoneFormatter(tz);
 		return true;
