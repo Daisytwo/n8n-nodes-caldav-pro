@@ -32,6 +32,10 @@ jobs:
       - name: Run against disposable Nextcloud
         run: |
           export TEST_DAV_PASSWORD="$(openssl rand -hex 18)"
+          # Docker Hub sometimes refuses downloads. Amazon mirrors the same official image.
+          image=nextcloud:32-apache
+          mirror=public.ecr.aws/docker/library/$image
+          docker pull --quiet "$image" || { docker pull --quiet "$mirror" && docker tag "$mirror" "$image"; }
           docker run -d --name calendar -p 127.0.0.1:8080:80 \
             -e SQLITE_DATABASE=calendar -e NEXTCLOUD_ADMIN_USER=fixture \
             -e NEXTCLOUD_ADMIN_PASSWORD="$TEST_DAV_PASSWORD" \

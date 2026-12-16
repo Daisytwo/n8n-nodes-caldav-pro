@@ -46,24 +46,57 @@ for (const input of Object.keys(metafile.inputs)) {
 }
 // An already bundled file would pass as input but list no libraries.
 assert.ok(packages.size, 'Compile nodes/CalDav/vendor.ts before bundling');
-const allowed = ['MIT', 'MIT-0', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', 'MPL-2.0'];
+// Every license we accept, with a sentence that only its text contains.
+const allowed = {
+	MIT: /Permission is hereby granted, free of charge/,
+	'MIT-0': /Permission is hereby granted, free of charge/,
+	ISC: /Permission to use, copy, modify, and\/or distribute this software/,
+	'BSD-2-Clause': /Redistribution and use in source and binary forms/,
+	'BSD-3-Clause': /Redistribution and use in source and binary forms.* endorse or promote/,
+	'MPL-2.0': /Mozilla Public License Version 2\.0/,
+};
+/** Some packages ship one file per license, such as LICENSE.MIT and LICENSE.EUPL-1.2. */
+function licenseText(folder, chosen) {
+	const files = readdirSync(folder).filter((f) => /^licen[sc]e/i.test(f));
+	const own = files.find((f) => f.toLowerCase().endsWith('.' + chosen.toLowerCase())) ?? files[0];
+	return own && readFileSync(folder + '/' + own, 'utf8').trim();
+}
+const mit = `Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
 const sections = [...packages.values()]
 	.sort((a, b) => (a.name + a.version < b.name + b.version ? -1 : 1))
 	.map(({ name, version, license, repository, author, folder }) => {
 		// Of a choice of licenses, the first one applies.
 		const chosen = license.replace(/^\((.+?) OR .*\)$/, '$1');
-		assert.ok(allowed.includes(chosen), name + ' has an unexpected license: ' + license);
-		const text = readdirSync(folder).find((f) => /^licen[sc]e/i.test(f));
-		assert.ok(text || (chosen === 'MIT' && author), name + ' has no license text and no author');
+		assert.ok(allowed[chosen], name + ' has an unexpected license: ' + license);
+		let text = licenseText(folder, chosen);
+		if (!text) {
+			assert.ok(chosen === 'MIT' && author, name + ' has no license text and no author');
+			text = `The release declares the MIT License but contains no license text.\nAuthor: ${author.name ?? author}\n\n${mit}`;
+		}
+		assert.match(text.replace(/\s+/g, ' '), allowed[chosen], `${name}: not the text of ${chosen}`);
 		const url = typeof repository === 'string' ? repository : repository?.url;
 		return [
 			`${name} ${version}`,
 			`License: ${chosen}`,
 			`Source: https://www.npmjs.com/package/${name}/v/${version}${url ? ' and ' + url : ''}`,
 			'',
-			text
-				? readFileSync(folder + '/' + text, 'utf8').trim()
-				: `The release contains no license text. Author: ${author.name ?? author}. The MIT License text is included in this file.`,
+			text,
 		].join('\n');
 	});
 writeFileSync(
