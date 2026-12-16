@@ -7,7 +7,7 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError } from 'n8n-workflow';
-import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { XMLParser, XMLValidator } from '../vendor';
 import type { ParsedEtag } from '../types';
 export type RequestCtx = IExecuteFunctions | ILoadOptionsFunctions | IPollFunctions;
 

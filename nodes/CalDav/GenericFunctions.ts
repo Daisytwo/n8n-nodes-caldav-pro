@@ -1,7 +1,6 @@
 // Public entry point retained for smoke-test.js and existing consumers.
 import type { IExecuteFunctions } from 'n8n-workflow';
-import { XMLValidator } from 'fast-xml-parser';
-import ICAL from 'ical.js';
+import { ICAL, XMLValidator } from './vendor';
 import type { CalDavEvent } from './types';
 import { calendarDiagnostic } from './CalendarDiagnostics';
 import {

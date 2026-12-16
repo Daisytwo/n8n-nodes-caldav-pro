@@ -13,3 +13,6 @@ e2e-test.js
 # smoke-test.js is tracked: it holds no credentials, only references to
 # CALDAV_* environment variables. The credentials themselves live in .env,
 # which is ignored above.
+
+# Written by the build.
+THIRD_PARTY_LICENSES.txt

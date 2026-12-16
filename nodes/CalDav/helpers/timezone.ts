@@ -1,4 +1,4 @@
-import ICAL from 'ical.js';
+import { ICAL } from '../vendor';
 /**
  * Cached Intl formatters — constructing one per call is measurably expensive
  * and we hit this once per DTSTART/DTEND on every event we write.

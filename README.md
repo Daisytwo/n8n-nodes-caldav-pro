@@ -9,7 +9,7 @@ Drop it into a workflow to read, create, update, or delete calendar events — o
 
 [Deutsche Anleitung](README.de.md) · [Six example workflows](examples/) · [Editor screenshots](docs/screens.md) · [Test matrix](docs/testing.md)
 
-### Upgrading to 4.2.1
+### Upgrading to 4.2.2
 
 Check the **workflow time zone** before upgrading. An event time without a UTC offset or an explicit time zone now uses the workflow zone. For example, 14:00 in Europe/Berlin in July corresponds to 12:00 UTC. Supply both Start and End when changing Timezone or All Day. When reading a flight, the departure and arrival can use different time zones.
 
@@ -61,7 +61,7 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 
 ### Review an IMAP invitation
 
-Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.2.1](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.2.2](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
 
 1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
 2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.
@@ -378,7 +378,7 @@ If you find a bug or want a feature, open an issue — I'll fix it the same way.
 
 ```bash
 npm run dev           # tsc --watch
-npm run build         # tsc + copy node icons into dist/
+npm run build         # tsc + bundle the libraries + copy node icons into dist/
 npm run lint          # eslint (flat config, eslint.config.mjs)
 npm run lint:selftest # assert the n8n lint presets actually enforce
 npm run check:package # assert the tarball has what it should and nothing more
@@ -393,8 +393,14 @@ part of it — it needs credentials and writes to a real calendar.
 
 Development requires Node 22: `n8n-workflow`, a dev dependency, pulls in
 `isolated-vm`, which declares `engines >=22.0.0` and fails to install on Node
-20. The published package is unaffected — it depends only on `fast-xml-parser`
-and `ical.js`, and supports Node 20.15+.
+20. The published package is unaffected: it has no dependencies and supports
+Node 20.15+.
+
+The build bundles `fast-xml-parser` and `ical.js` into
+`dist/nodes/CalDav/vendor.js` and lists their licenses in
+`THIRD_PARTY_LICENSES.txt`. Import libraries only through
+`nodes/CalDav/vendor.ts` and keep them under `devDependencies`. The package
+check rejects runtime dependencies.
 
 The tests cover iCalendar generation, the update merge, recurrence expansion,
 event lookup, and the read operations end to end against a fake CalDAV server —

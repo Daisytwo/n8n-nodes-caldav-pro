@@ -1,4 +1,4 @@
-import ICAL from 'ical.js';
+import { ICAL } from '../vendor';
 import { randomUUID } from 'crypto';
 import type { IExecuteFunctions, IDataObject } from 'n8n-workflow';
 import {

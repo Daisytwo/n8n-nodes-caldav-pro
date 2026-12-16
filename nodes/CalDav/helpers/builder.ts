@@ -1,4 +1,4 @@
-import ICAL from 'ical.js';
+import { ICAL } from '../vendor';
 import type { EventReminder } from '../types';
 import { applyDateRange, isKnownZone } from './timezone';
 /* ─────────────── iCalendar build/parse helpers ─────────────── */
