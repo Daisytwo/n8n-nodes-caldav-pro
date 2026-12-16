@@ -32,6 +32,11 @@ jobs:
       - name: Run against disposable Nextcloud
         run: |
           export TEST_DAV_PASSWORD="$(openssl rand -hex 18)"
+          # Docker Hub sometimes refuses a download for a short time.
+          for i in {1..8}; do
+            docker pull --quiet nextcloud:32-apache && break
+            sleep 30
+          done
           docker run -d --name calendar -p 127.0.0.1:8080:80 \
             -e SQLITE_DATABASE=calendar -e NEXTCLOUD_ADMIN_USER=fixture \
             -e NEXTCLOUD_ADMIN_PASSWORD="$TEST_DAV_PASSWORD" \
