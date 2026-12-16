@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.2.3] - 2026-12-16
+
+### Fixed
+
+- **`THIRD_PARTY_LICENSES.txt` contains the full MIT License text for `@nodable/entities`.** The library ships none, and the file only pointed to the text of the other entries. The build now stops if a license text does not match the stated license. Nodes, options and output stay the same.
+
 ## [4.2.2] - 2026-12-16
 
 ### Changed
