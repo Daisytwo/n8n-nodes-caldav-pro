@@ -4,10 +4,9 @@ import type {
 	IHttpRequestOptions,
 	ILoadOptionsFunctions,
 } from 'n8n-workflow';
-// ical.js is a CommonJS module; default import works under esModuleInterop.
-import ICAL from 'ical.js';
 
 import { expandCalendarObject, simplifyEvent, type CalDavEvent } from './GenericFunctions';
+import { ICAL } from './vendor';
 
 /**
  * External ICS feeds: a read-only path that shares no code with CalDAV.

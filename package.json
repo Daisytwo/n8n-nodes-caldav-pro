@@ -23,7 +23,7 @@
     "url": "git+https://github.com/Daisytwo/n8n-nodes-caldav-pro.git"
   },
   "scripts": {
-    "build": "tsc && node scripts/copy-icons.mjs",
+    "build": "tsc --incremental false && node scripts/bundle.mjs && node scripts/copy-icons.mjs",
     "dev": "tsc --watch",
     "format": "prettier nodes credentials --write",
     "format:check": "prettier nodes credentials --check",
@@ -38,7 +38,8 @@
   },
   "files": [
     "dist",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "THIRD_PARTY_LICENSES.txt"
   ],
   "n8n": {
     "n8nNodesApiVersion": 1,
@@ -51,10 +52,6 @@
       "dist/nodes/CalDav/CalDavTrigger.node.js"
     ]
   },
-  "dependencies": {
-    "fast-xml-parser": "^5.12.1",
-    "ical.js": "^2.1.0"
-  },
   "peerDependencies": {
     "n8n-workflow": "*"
   },
@@ -64,8 +61,11 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@typescript-eslint/parser": "^8.65.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-n8n-nodes-base": "^1.16.1",
+    "fast-xml-parser": "^5.12.1",
+    "ical.js": "^2.1.0",
     "n8n-workflow": "*",
     "prettier": "^3.3.2",
     "typescript": "^5.5.3",

@@ -1,4 +1,4 @@
-import { XMLValidator } from 'fast-xml-parser';
+import { XMLValidator } from '../vendor';
 import type { IPollFunctions, IDataObject } from 'n8n-workflow';
 import {
 	absoluteUrl,

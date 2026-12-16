@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import ICAL from 'ical.js';
+import { ICAL } from '../vendor';
 import { instantOf, wallClockToInstant } from './timezone';
 
 type Component = InstanceType<typeof ICAL.Component>;

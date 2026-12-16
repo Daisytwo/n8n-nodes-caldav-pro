@@ -1,4 +1,4 @@
-import ICAL from 'ical.js';
+import { ICAL } from '../vendor';
 import type { CalDavEvent } from '../types';
 import { formatEventTime, instantOf, formatLocalTime, wallClockToInstant } from './timezone';
 import { masterOf, bumpRevision, applyPatchFields, type PatchEventInput } from './builder';

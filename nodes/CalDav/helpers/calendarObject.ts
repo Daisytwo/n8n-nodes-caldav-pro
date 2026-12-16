@@ -1,4 +1,4 @@
-import ICAL from 'ical.js';
+import { ICAL } from '../vendor';
 import { masterOf, formatEventTime, patchOccurrence, parseICalEvent } from '../GenericFunctions';
 
 export function eventObject(raw: string) {

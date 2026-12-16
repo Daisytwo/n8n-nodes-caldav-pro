@@ -378,7 +378,7 @@ If you find a bug or want a feature, open an issue — I'll fix it the same way.
 
 ```bash
 npm run dev           # tsc --watch
-npm run build         # tsc + copy node icons into dist/
+npm run build         # tsc + bundle the libraries + copy node icons into dist/
 npm run lint          # eslint (flat config, eslint.config.mjs)
 npm run lint:selftest # assert the n8n lint presets actually enforce
 npm run check:package # assert the tarball has what it should and nothing more
@@ -393,8 +393,14 @@ part of it — it needs credentials and writes to a real calendar.
 
 Development requires Node 22: `n8n-workflow`, a dev dependency, pulls in
 `isolated-vm`, which declares `engines >=22.0.0` and fails to install on Node
-20. The published package is unaffected — it depends only on `fast-xml-parser`
-and `ical.js`, and supports Node 20.15+.
+20. The published package is unaffected: it has no dependencies and supports
+Node 20.15+.
+
+The build bundles `fast-xml-parser` and `ical.js` into
+`dist/nodes/CalDav/vendor.js` and lists their licenses in
+`THIRD_PARTY_LICENSES.txt`. Import libraries only through
+`nodes/CalDav/vendor.ts` and keep them under `devDependencies`. The package
+check rejects runtime dependencies.
 
 The tests cover iCalendar generation, the update merge, recurrence expansion,
 event lookup, and the read operations end to end against a fake CalDAV server —

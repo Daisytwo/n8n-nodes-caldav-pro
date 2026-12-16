@@ -1,5 +1,5 @@
 import type { IExecuteFunctions } from 'n8n-workflow';
-import { XMLValidator } from 'fast-xml-parser';
+import { XMLValidator } from '../vendor';
 import {
 	absoluteUrl,
 	davRequest,

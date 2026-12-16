@@ -7,7 +7,10 @@
  * Neither breaks a test, so only a check like this catches them.
  */
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -36,7 +39,7 @@ for (const source of readdirSync(new URL('../credentials', import.meta.url))) {
 	}
 }
 
-const required = ['package.json', 'LICENSE', 'README.md', 'CHANGELOG.md', 'dist/nodes/CalDav/CalDav.node.json'];
+const required = ['package.json', 'LICENSE', 'THIRD_PARTY_LICENSES.txt', 'README.md', 'CHANGELOG.md', 'dist/nodes/CalDav/CalDav.node.json'];
 for (const name of required) {
 	if (!files.includes(name)) problems.push(`missing from package: ${name}`);
 }
@@ -68,6 +71,37 @@ const forbidden = [
 for (const [pattern, label] of forbidden) {
 	const hits = files.filter((f) => pattern.test(f));
 	if (hits.length) problems.push(`${label} should not ship: ${hits.slice(0, 3).join(', ')}`);
+}
+
+// n8n updates packages without a restart. A library that the update moves to
+// another folder can then no longer be loaded, so the package must bring none.
+for (const kind of ['dependencies', 'optionalDependencies', 'bundleDependencies']) {
+	if (pkg[kind]) problems.push(`${kind}: bundle libraries in nodes/CalDav/vendor.ts instead`);
+}
+
+// Load the packed files where only n8n-workflow exists.
+const project = fileURLToPath(new URL('..', import.meta.url));
+const root = mkdtempSync(join(tmpdir(), 'caldav-pro-'));
+try {
+	const folder = join(root, 'node_modules', pkg.name);
+	mkdirSync(folder, { recursive: true });
+	const npm = { cwd: project, stdio: 'ignore', shell: process.platform === 'win32' };
+	execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', root], npm);
+	const archive = readdirSync(root).find((f) => f.endsWith('.tgz'));
+	execFileSync('tar', ['-xzf', archive, '-C', folder, '--strip-components=1'], { cwd: root });
+	symlinkSync(join(project, 'node_modules/n8n-workflow'), join(root, 'node_modules/n8n-workflow'), 'junction');
+	const script = `
+		const { ICAL, XMLParser, XMLValidator } = require('./dist/nodes/CalDav/vendor.js');
+		for (const file of ${JSON.stringify([...(pkg.n8n?.nodes ?? []), ...(pkg.n8n?.credentials ?? [])])}) require('./' + file);
+		if (ICAL.parse('BEGIN:VCALENDAR\\r\\nEND:VCALENDAR')[0] !== 'vcalendar') throw new Error('ical.js is missing');
+		if (XMLValidator.validate('<a/>') !== true || new XMLParser().parse('<a>1</a>').a !== 1)
+			throw new Error('fast-xml-parser is missing');
+	`;
+	execFileSync(process.execPath, ['-e', script], { cwd: folder, stdio: 'pipe' });
+} catch (error) {
+	problems.push(`the packed files do not load on their own: ${String(error.stderr || error.message).trim()}`);
+} finally {
+	rmSync(root, { recursive: true, force: true });
 }
 
 console.log(`${files.length} files, ${pkg.name}@${pkg.version}`);

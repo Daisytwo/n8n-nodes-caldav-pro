@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The package brings its libraries along in one file and no longer has dependencies.** n8n updates packages without a restart. If an update moved a library to another folder, n8n could stop with "The specified package could not be loaded" and restore the old version. `THIRD_PARTY_LICENSES.txt` lists the bundled libraries. Nodes, options and output stay the same.
+
 ## [4.2.1] - 2026-12-15
 
 ### Fixed
