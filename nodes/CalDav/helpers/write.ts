@@ -79,6 +79,33 @@ export function checkedUrl(
 }
 
 /**
+ * Whether a URL names a calendar rather than something stored in one.
+ *
+ * Some servers answer a request for a calendar with all of its content. With a
+ * single event in it, that answer looks like the event, and deleting it would
+ * remove the whole calendar.
+ */
+export function isCollectionUrl(url: string, calendarUrl: string): boolean {
+	const path = (value: string) => {
+		const { pathname } = new URL(value);
+		try {
+			return decodeURIComponent(pathname);
+		} catch {
+			return pathname;
+		}
+	};
+	const target = path(url);
+	const calendar = path(calendarUrl).replace(/\/+$/, '');
+	const parent = (value: string) => value.slice(0, value.lastIndexOf('/') + 1);
+	return (
+		target.endsWith('/') ||
+		`${calendar}/`.startsWith(`${target}/`) ||
+		// Calendars lie next to each other, events lie inside them.
+		parent(target) === parent(calendar)
+	);
+}
+
+/**
  * Work out which resource an operation should act on, from whichever of
  * Event URL / Event UID the caller supplied.
  */
@@ -109,6 +136,16 @@ export async function locateEvent(
 	} catch (error) {
 		if (error instanceof NodeOperationError || error instanceof NodeApiError) throw error;
 		throw new NodeOperationError(this.getNode(), (error as Error).message, { itemIndex });
+	}
+	if (explicitUrl && isCollectionUrl(eventUrl, calendarUrl)) {
+		throw new NodeOperationError(
+			this.getNode(),
+			'Event URL points to a calendar, not to a single event.',
+			{
+				itemIndex,
+				description: 'Use the "url" field of an event from a read operation, not "calendarUrl".',
+			},
+		);
 	}
 	return { uid, eventUrl };
 }

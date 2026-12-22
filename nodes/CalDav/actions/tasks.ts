@@ -11,7 +11,9 @@ import {
 	bumpRevision,
 	workflowDate,
 	formatEventTime,
+	resourceName,
 } from '../GenericFunctions';
+import { isCollectionUrl } from '../helpers/write';
 
 function taskData(cal: ICAL.Component, url: string, etag?: string): IDataObject {
 	const todo = cal.getFirstSubcomponent('vtodo');
@@ -26,6 +28,19 @@ function taskData(cal: ICAL.Component, url: string, etag?: string): IDataObject 
 		due: due ? formatEventTime(due.getFirstValue(), due.getParameter('tzid') as string) : undefined,
 	};
 }
+/** Replace the due date including its parameters. A TZID must not stay next to a UTC time. */
+function setDue(task: ICAL.Component, value: string, zone: string) {
+	const due = workflowDate(value, zone);
+	if (!Number.isFinite(+due)) throw new Error('Invalid due date');
+	// RFC 5545 wants the same kind of value as in DTSTART.
+	const start = task.getFirstProperty('dtstart');
+	const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value) && (!start || start.type === 'date');
+	const property = new ICAL.Property('due');
+	if (dateOnly) property.resetType('date');
+	property.setValue(dateOnly ? ICAL.Time.fromDateString(value) : ICAL.Time.fromJSDate(due, true));
+	task.removeAllProperties('due');
+	task.addProperty(property);
+}
 export async function tasks(
 	ctx: IExecuteFunctions,
 	i: number,
@@ -37,20 +52,32 @@ export async function tasks(
 		const query =
 			'<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VTODO"/></c:comp-filter></c:filter></c:calendar-query>';
 		const response = await davRequest.call(ctx, 'REPORT', calendar, query, { Depth: '1' });
-		return extractResponses(response.body).map((row) => {
-			const prop = getFirstPropstat(row)?.prop;
-			const raw = prop?.['calendar-data'];
-			return taskData(
-				new ICAL.Component(ICAL.parse(typeof raw === 'string' ? raw : raw['#text'])),
-				absoluteUrl(row.href, calendar),
-				etagValue(prop.getetag),
-			);
-		});
+		const list: IDataObject[] = [];
+		let skipped = 0;
+		for (const row of extractResponses(response.body)) {
+			const url = absoluteUrl(String(row.href ?? ''), calendar);
+			try {
+				const prop = getFirstPropstat(row)?.prop;
+				const data = prop?.['calendar-data'];
+				const raw = typeof data === 'string' ? data : data?.['#text'];
+				if (!raw) throw new Error('Missing task data');
+				list.push(taskData(new ICAL.Component(ICAL.parse(raw)), url, etagValue(prop.getetag)));
+			} catch {
+				// One unreadable task must not hide all the others.
+				skipped++;
+				ctx.logger?.warn?.('Skipping invalid task: ' + resourceName(url));
+			}
+		}
+		if (skipped && !list.length) throw new Error('None of the tasks could be read');
+		return list;
 	}
 	const create = op === 'createTask';
 	const uid = randomUUID();
-	const url = create ? calendar + uid + '.ics' : absoluteUrl(text('taskUrl'), calendar);
-	if (!url.startsWith(calendar) || url === calendar)
+	// Resolve "..", so that the path checked here is the one that is requested.
+	const url = create
+		? calendar + uid + '.ics'
+		: new URL(absoluteUrl(text('taskUrl'), calendar)).href;
+	if (!url.startsWith(calendar) || isCollectionUrl(url, calendar))
 		throw new Error('Choose a task in the selected calendar');
 	const dry = ctx.getNodeParameter('dryRun', i, false) === true;
 	const headers: Record<string, string> = { 'Content-Type': 'text/calendar; charset=utf-8' };
@@ -93,11 +120,7 @@ export async function tasks(
 		task.updatePropertyWithValue('completed', ICAL.Time.fromJSDate(new Date(), true));
 	} else if (create || op === 'edit') {
 		if (text('taskTitle')) task.updatePropertyWithValue('summary', text('taskTitle'));
-		if (text('due')) {
-			const due = workflowDate(text('due'), ctx.getTimezone());
-			if (!Number.isFinite(+due)) throw new Error('Invalid due date');
-			task.updatePropertyWithValue('due', ICAL.Time.fromJSDate(due, true));
-		}
+		if (text('due')) setDue(task, text('due'), ctx.getTimezone());
 	} else throw new Error('Unknown task operation');
 	bumpRevision(task);
 	if (dry) return [{ ...taskData(cal, url), operation: op, dryRun: true, changesApplied: false }];
