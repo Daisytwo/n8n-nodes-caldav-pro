@@ -255,17 +255,17 @@ export function hasExplicitOffset(iso: string): boolean {
 	return /(?:Z|[+-]\d{2}:?\d{2})\s*$/i.test(iso);
 }
 
-/** The literal Y-M-D H:M:S written in a string, before any zone is applied. */
+/** The literal Y-M-D H:M:S written in a string, before any zone is applied. A bare date is midnight. */
 function naiveParts(iso: string): WallClock | null {
-	const m = /^\s*(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(iso);
+	const m = /^\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?|\s*$)/.exec(iso);
 	if (!m) return null;
 	return {
 		year: +m[1],
 		month: +m[2],
 		day: +m[3],
-		hour: +m[4],
-		minute: +m[5],
-		second: m[6] ? +m[6] : 0,
+		hour: +(m[4] ?? 0),
+		minute: +(m[5] ?? 0),
+		second: +(m[6] ?? 0),
 	};
 }
 
@@ -289,6 +289,7 @@ function timedTime(iso: string, field: string, tz?: string): any {
 	// UTC — and stored two hours out. Callers that do state an offset, or "Z",
 	// are taken at their word.
 	if (tz && !hasExplicitOffset(iso)) {
+		parseInstant(iso, field); // rejects impossible dates such as month 13
 		const naive = naiveParts(iso);
 		if (naive) {
 			if (!isKnownZone(tz)) zoneFormatter(tz); // throws with a clear message

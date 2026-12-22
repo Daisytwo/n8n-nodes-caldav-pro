@@ -4,13 +4,15 @@ Mit CalDAV Pro kannst du Termine und Aufgaben verwalten, freie Zeiten über mehr
 
 Prüfe vor dem Update die **Zeitzone des Workflows**. Sie gilt für Uhrzeiten ohne UTC-Offset und ohne eigene Zeitzone. So entspricht 14 Uhr in Berlin im Juli 12 Uhr UTC. Gib beim Ändern der Zeitzone oder des Ganztagsstatus Start und Ende an. Beim Lesen eines Flugtermins können Abflug und Ankunft in verschiedenen Zeitzonen liegen.
 
+Gib bei **ganztägigen Terminen** über mehrere Tage als Ende den Tag nach dem letzten Tag an. Ein Urlaub vom 24. bis 26. endet also am 27. Gespeichert wurde das schon immer so, nur die Beschreibung des Feldes war falsch. Prüfe deshalb die Anweisungen deiner KI-Agenten. **Get Many** und **Search** wählen ganztägige Termine jetzt nach dem örtlichen Tag aus.
+
 **Update** liest eine Uhrzeit ohne Offset in der Zeitzone, die am Termin gespeichert ist. Nur wenn der Termin keine hat, gilt die Zeitzone des Workflows. **Create or Update** verwendet immer die Zeitzone des Workflows.
 
 Setze bei Serien das Feld **Timezone**. Gibst du nur einen Offset an, etwa `2027-03-24T10:00:00+01:00`, wird eine neue Serie in der Zeitzone des Workflows gespeichert, wenn diese am Starttag denselben Offset hat. Sonst wird sie in UTC gespeichert, und ihre Ortszeit verschiebt sich bei der Zeitumstellung. Bereits in UTC gespeicherte Serien werden nicht umgestellt. Ändere dafür Start, End und Timezone gemeinsam.
 
 Enthält eine Serie Ausnahmen oder zusätzliche Termine, blockiert die Node Änderungen an Serienbeginn und Wiederholungsregel. Ändere einen einzelnen Termin oder gleiche zuerst die Ausnahmen ab. Den Titel der Serie kannst du weiterhin ändern.
 
-**Version 4.2.3** behält für bestehende Workflows die Vorgaben der Node-Version 1 bei. Neue Nodes verwenden Version 2 und warnen, wenn einzelne Kalender bei einer Abfrage ausfallen. Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
+**Version 4.2.4** behält für bestehende Workflows die Vorgaben der Node-Version 1 bei. Neue Nodes verwenden Version 2 und warnen, wenn einzelne Kalender bei einer Abfrage ausfallen. Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
 
 ## Installation
 
@@ -21,7 +23,7 @@ Wenn du das Paket auf einer selbst gehosteten Instanz manuell installierst, verw
 ```bash
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install --omit=dev n8n-nodes-caldav-pro@4.2.3
+npm install --omit=dev n8n-nodes-caldav-pro@4.2.4
 ```
 
 Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit **Dry Run** in einem Testkalender aus.
@@ -49,7 +51,7 @@ Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit 
 
 ## Kalendereinladungen aus IMAP prüfen
 
-Installiere [CalDAV Pro 4.2.3](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
+Installiere [CalDAV Pro 4.2.4](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
 
 1. Importiere die [IMAP-Vorlage](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) in einer Testinstanz. Richte IMAP, CalDAV und SMTP ein. Verwende feste eigene Adressen für die Freigabe. Wähle für beide Kalenderschritte denselben Zugang und Zielkalender.
 2. **Prepare CalDAV Sync** gruppiert die Einladung und ihre Serienausnahmen nach UID. **Event → Preview Invitation** prüft alle sichtbaren Kalender. Du siehst Änderungen, Überschneidungen und die bisherige Version. Bei unvollständigen Abfragen wird nichts geschrieben.

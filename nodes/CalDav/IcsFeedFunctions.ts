@@ -387,23 +387,6 @@ export function splitFeedObjects(body: string): string[] {
 }
 
 /**
- * Whether an event overlaps the requested window.
- *
- * CalDAV leaves this to the server's time-range filter. A feed is one flat file
- * of everything the calendar holds, so the same selection has to happen here —
- * without it, Time Min / Time Max would be ignored for non-recurring events.
- */
-export function eventInWindow(event: CalDavEvent, rangeStart: Date, rangeEnd: Date): boolean {
-	const start = event.start ? Date.parse(event.start) : NaN;
-	// An event we cannot place is kept: dropping it would hide it entirely.
-	if (!Number.isFinite(start)) return true;
-	const parsedEnd = event.end ? Date.parse(event.end) : NaN;
-	// A zero-length event still occupies its start instant.
-	const end = Number.isFinite(parsedEnd) && parsedEnd > start ? parsedEnd : start + 1;
-	return end > rangeStart.getTime() && start < rangeEnd.getTime();
-}
-
-/**
  * Turn a feed body into event records, expanding recurrence inside the window
  * and dropping everything outside it.
  */
@@ -417,16 +400,7 @@ export function expandIcsFeed(
 	for (const object of splitFeedObjects(body)) {
 		// The URL is deliberately empty: a feed event has no addressable resource,
 		// and the feed's own URL must never reach an output field.
-		for (const event of expandCalendarObject(
-			object,
-			'',
-			undefined,
-			rangeStart,
-			rangeEnd,
-			localZone,
-		)) {
-			if (eventInWindow(event, rangeStart, rangeEnd)) events.push(event);
-		}
+		events.push(...expandCalendarObject(object, '', undefined, rangeStart, rangeEnd, localZone));
 	}
 	return events;
 }

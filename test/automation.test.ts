@@ -301,6 +301,198 @@ describe('writes', () => {
 		expect(f.store).toEqual({});
 	});
 });
+describe('all-day events in a time window', () => {
+	const day = (uid: string, start: string, end: string) =>
+		buildICalEvent({ uid, summary: uid, start, end, allDay: true });
+	const stored = {
+		[calendar + '1.ics']: day('21st', '2027-03-21', '2027-03-21'),
+		[calendar + '2.ics']: day('22nd', '2027-03-22', '2027-03-22'),
+		[calendar + '3.ics']: day('23rd', '2027-03-23', '2027-03-23'),
+		[calendar + '4.ics']: day('20th to 22nd', '2027-03-20', '2027-03-23'),
+	};
+	const titles = async (f: ReturnType<typeof fixture>, zone: string, options: any) => {
+		f.ctx.getTimezone = () => zone;
+		return (await f.run('getAll', { returnAll: true, ...options })).map((e) => e.uid).sort();
+	};
+	it.each(['Europe/Berlin', 'UTC', 'America/New_York', 'Pacific/Auckland', 'Asia/Tokyo'])(
+		'returns only events of the local day in %s',
+		async (zone) => {
+			const f = fixture(stored);
+			const at = (date: string) => ({ timeMin: date + 'T00:00:00', timeMax: date + 'T23:59:59' });
+			expect(await titles(f, zone, at('2027-03-21'))).toEqual(['20th to 22nd', '21st']);
+			expect(await titles(f, zone, at('2027-03-22'))).toEqual(['20th to 22nd', '22nd']);
+			expect(await titles(f, zone, at('2027-03-23'))).toEqual(['23rd']);
+			// The whole day counts, even if the same hour is already another date in UTC.
+			for (const hour of ['00', '12', '23'])
+				expect(
+					await titles(f, zone, {
+						timeMin: `2027-03-22T${hour}:10:00`,
+						timeMax: `2027-03-22T${hour}:20:00`,
+					}),
+				).toEqual(['20th to 22nd', '22nd']);
+		},
+	);
+	it('uses local days on both sides of a clock change', async () => {
+		const f = fixture({ [eventUrl]: day('28th', '2027-03-28', '2027-03-28') });
+		const window = (from: string, to: string) => ({ timeMin: from, timeMax: to });
+		expect(await titles(f, 'Europe/Berlin', window('2027-03-28', '2027-03-29'))).toEqual(['28th']);
+		expect(await titles(f, 'Europe/Berlin', window('2027-03-29', '2027-03-30'))).toEqual([]);
+		expect(await titles(f, 'Europe/Berlin', window('2027-03-27', '2027-03-28'))).toEqual([]);
+	});
+	it('applies to Search and to the Today range', async () => {
+		vi.useFakeTimers().setSystemTime(new Date('2027-03-22T22:30Z'));
+		const f = fixture(stored);
+		const uids = async (operation: string, timeRange: string) =>
+			(await f.run(operation, { returnAll: true, timeRange, query: 'n' })).map((e) => e.uid);
+		expect(await uids('getAll', 'today')).toEqual(['20th to 22nd', '22nd']);
+		expect(await uids('getAll', 'tomorrow')).toEqual(['23rd']);
+		expect(await uids('search', 'today')).toEqual(['20th to 22nd', '22nd']);
+	});
+	it('drops timed events of the additional day but keeps overlapping and zero-length ones', async () => {
+		const timed = (uid: string, start: string, end: string) =>
+			buildICalEvent({ uid, summary: uid, start, end });
+		const f = fixture({
+			[calendar + 'a.ics']: timed('before', '2027-03-21T22:00:00Z', '2027-03-21T23:00:00Z'),
+			[calendar + 'b.ics']: timed('overlap', '2027-03-21T22:00:00Z', '2027-03-21T23:30:00Z'),
+			[calendar + 'c.ics']: timed('after', '2027-03-22T23:00:00Z', '2027-03-22T23:30:00Z'),
+			[calendar + 'd.ics']: timed('point', '2027-03-22T09:00:00Z', '2027-03-22T10:00:00Z').replace(
+				/DTEND.*\r\n/,
+				'',
+			),
+		});
+		expect(
+			await titles(f, 'Europe/Berlin', { timeMin: '2027-03-22', timeMax: '2027-03-23' }),
+		).toEqual(['overlap', 'point']);
+	});
+});
+describe('dates without a time', () => {
+	it.each([
+		['2027-01-10', '2027-01-11', '20270110T000000'],
+		['2027-07-10', '2027-07-11', '20270710T000000'],
+	])('starts %s at local midnight', async (start, end, expected) => {
+		const f = fixture({});
+		await f.run('create', { summary: 'Day', start, end });
+		expect(Object.values(f.store)[0]).toContain('DTSTART;TZID=Europe/Berlin:' + expected);
+	});
+	it.each(['2027-13-10', '2027-13-10T10:00:00'])('refuses %s', async (start) => {
+		const f = fixture({});
+		await expect(f.run('create', { summary: 'Day', start, end: '2028-02-01' })).rejects.toThrow(
+			'Invalid ISO 8601 date',
+		);
+	});
+	it('still stores bare dates when All Day is on', async () => {
+		const f = fixture({});
+		await f.run('create', {
+			summary: 'Trip',
+			start: '2027-01-10',
+			end: '2027-01-13',
+			additionalFields: { allDay: true },
+		});
+		const [saved] = Object.values(f.store);
+		expect(saved).toContain('DTSTART;VALUE=DATE:20270110');
+		expect(saved).toContain('DTEND;VALUE=DATE:20270113');
+	});
+	it('describes the end of an all-day event the way it is stored', () => {
+		const ends = new CalDav().description.properties.filter((p) => p.name === 'end');
+		expect(ends).toHaveLength(2);
+		for (const { description } of ends) expect(description).toContain('day after the last day');
+	});
+});
+describe('calendar addresses in place of an event', () => {
+	const only = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n';
+	it.each([
+		['the selected calendar', calendar],
+		['the selected calendar without a slash', calendar.slice(0, -1)],
+		['another calendar', other],
+		['another calendar without a slash', other.slice(0, -1)],
+		['a calendar export', calendar + '?export'],
+		['a path that leads to a calendar', calendar + '../b'],
+		['the server', server],
+	])('refuses %s before any request', async (_name, url) => {
+		const f = fixture({ [url]: raw });
+		for (const operation of ['delete', 'update', 'get', 'move', 'export'])
+			await expect(
+				f.run(operation, { eventUrl: url, summary: 'x', targetCalendar: other }),
+			).rejects.toThrow('points to a calendar');
+		expect(f.req).not.toHaveBeenCalled();
+	});
+	it('compares encoded and plain characters alike', async () => {
+		const own = server + 'me%40example.org/work/';
+		const f = fixture({ [own.replace('%40', '@')]: raw });
+		await expect(
+			f.run('delete', { calendar: own, eventUrl: server + 'me@example.org/work' }),
+		).rejects.toThrow('points to a calendar');
+	});
+	it('still accepts an event of another calendar', async () => {
+		const f = fixture({ [other + 'x.ics']: raw });
+		await f.run('delete', { eventUrl: other + 'x.ics' });
+		expect(f.store).toEqual({});
+	});
+	it.each([calendar, calendar + '?export', calendar + '../b/', other + 'x.ics'])(
+		'refuses %s as a task',
+		async (taskUrl) => {
+			const f = fixture({ [taskUrl]: only });
+			await expect(f.run('deleteTask', { resource: 'task', taskUrl })).rejects.toThrow(
+				'Choose a task in the selected calendar',
+			);
+			expect(f.req).not.toHaveBeenCalled();
+		},
+	);
+});
+describe('tasks', () => {
+	const url = calendar + 'task.ics';
+	const todo = (...lines: string[]) =>
+		['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:t', 'SUMMARY:Task', ...lines]
+			.concat('END:VTODO', 'END:VCALENDAR', '')
+			.join('\r\n');
+	const due = (ics: string) => /DUE.*/.exec(ics)?.[0];
+	it.each([
+		['a date', ['DUE;VALUE=DATE:20270320']],
+		['a time zone', ['DUE;TZID=Europe/Berlin:20270320T100000']],
+		['a UTC time', ['DUE:20270320T090000Z']],
+		['nothing', []],
+	])('replaces %s without leftover parameters', async (_name, lines) => {
+		const f = fixture({ [url]: todo(...lines) });
+		const edit = (value: string) =>
+			f.run('edit', { resource: 'task', taskUrl: url, due: value }).then(([task]) => task.due);
+		expect(await edit('2027-03-24T15:00:00')).toBe('2027-03-24T14:00:00.000Z');
+		expect(due(f.store[url])).toBe('DUE:20270324T140000Z');
+		expect(await edit('2027-03-25')).toBe('2027-03-25');
+		expect(due(f.store[url])).toBe('DUE;VALUE=DATE:20270325');
+		expect(f.store[url].match(/DUE/g)).toHaveLength(1);
+	});
+	it('keeps the kind of value that a timed start requires', async () => {
+		const f = fixture({ [url]: todo('DTSTART:20270320T090000Z') });
+		await f.run('edit', { resource: 'task', taskUrl: url, due: '2027-03-25' });
+		expect(due(f.store[url])).toBe('DUE:20270324T230000Z');
+	});
+	it('creates a task that is due for the whole day', async () => {
+		const f = fixture({});
+		await f.run('createTask', { resource: 'task', taskTitle: 'Bill', due: '2027-03-25' });
+		expect(due(Object.values(f.store)[0])).toBe('DUE;VALUE=DATE:20270325');
+		await expect(
+			f.run('createTask', { resource: 'task', taskTitle: 'Bill', due: '2027-13-25' }),
+		).rejects.toThrow('Invalid due date');
+	});
+	it('lists the readable tasks and logs the others by file name', async () => {
+		const f = fixture({
+			[url]: todo(),
+			[calendar + 'empty.ics']: '',
+			[calendar + 'broken.ics']: todo('no property'),
+			[calendar + 'event.ics']: raw,
+		});
+		const warn = vi.fn();
+		(f.ctx as any).logger = { warn };
+		const list = await f.run('list', { resource: 'task' });
+		expect(list.map((task) => task.url)).toEqual([url]);
+		expect(warn.mock.calls.flat()).toEqual(
+			['empty.ics', 'broken.ics', 'event.ics'].map((name) => 'Skipping invalid task: ' + name),
+		);
+		delete f.store[url];
+		await expect(f.run('list', { resource: 'task' })).rejects.toThrow('None of the tasks');
+		expect(await fixture({}).run('list', { resource: 'task' })).toEqual([]);
+	});
+});
 describe('trigger', () => {
 	it('establishes a fallback baseline and does not infer deletion on failure', async () => {
 		const f = fixture();
@@ -544,7 +736,8 @@ describe('calendar correctness across providers', () => {
 		expect(item.start).toBe('2027-07-20T12:00:00.000Z');
 		await f.run('getAll', { timeMin: '2027-07-20T14:00:00', timeMax: '2027-07-20T15:00:00' });
 		expect(f.req.mock.calls.at(-1)![1].body).toContain(
-			'start="20270720T120000Z" end="20270720T130000Z"',
+			// One more day on both sides, because servers compare all-day events in UTC.
+			'start="20270719T120000Z" end="20270721T130000Z"',
 		);
 	});
 	it.each([

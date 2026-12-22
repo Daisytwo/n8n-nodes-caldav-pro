@@ -146,8 +146,33 @@ try {
 	assert.ok(list.some((item) => item.uid === todo.uid));
 	const [done] = await run('complete', { ...task, taskUrl: todo.url });
 	assert.equal(done.status, 'COMPLETED');
+	const [postponed] = await run('edit', { ...task, taskUrl: todo.url, due: '2027-03-25' });
+	assert.equal(postponed.due, '2027-03-25');
+	const reread = (await run('list', task)).find((item) => item.uid === todo.uid);
+	assert.equal(reread.due, '2027-03-25');
 	await run('deleteTask', { ...task, taskUrl: todo.url });
-	console.log('Task creation, listing, completion and deletion OK');
+	console.log('Task creation, listing, editing, completion and deletion OK');
+
+	for (const day of ['2027-05-10', '2027-05-11'])
+		await run('create', {
+			summary: day,
+			start: day,
+			end: day,
+			additionalFields: { allDay: true },
+		});
+	const onDay = async (timeMin, timeMax) =>
+		(await run('getAll', { timeMin, timeMax, returnAll: true })).map((item) => item.summary);
+	assert.deepEqual(await onDay('2027-05-10', '2027-05-11'), ['2027-05-10']);
+	assert.deepEqual(await onDay('2027-05-11', '2027-05-12'), ['2027-05-11']);
+	assert.deepEqual(await onDay('2027-05-12', '2027-05-13'), []);
+	assert.deepEqual(await onDay('2027-05-11T00:10:00', '2027-05-11T00:20:00'), ['2027-05-11']);
+	console.log('All-day events by local day OK');
+
+	const before = (await run('getAll', { resource: 'calendar' })).length;
+	for (const eventUrl of [calendars[1], calendars[1].slice(0, -1)])
+		await assert.rejects(run('delete', { eventUrl }), /points to a calendar/);
+	assert.equal((await run('getAll', { resource: 'calendar' })).length, before);
+	console.log('Calendar address refused as event OK');
 
 	const uid = randomUUID();
 	const invitationIcs = [

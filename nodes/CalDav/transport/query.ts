@@ -9,7 +9,7 @@ import {
 	resolveDefaultCalendar,
 	type CalDavEvent,
 } from '../GenericFunctions';
-import { readWindow } from '../helpers/window';
+import { dayMs, readWindow } from '../helpers/window';
 
 export type Entry = CalDavEvent & { calendarName?: string; calendarUrl: string };
 export function integer(value: unknown, label: string, min = 0, max = 1440) {
@@ -97,10 +97,14 @@ export async function query(
 	}
 	if (!targets.size) throw new Error('No visible calendars to query');
 	// Include adjacent events whose buffers intersect the requested window.
-	const padding = availability ? 86400000 : 0;
-	const start = new Date(+rangeStart - after * 60000 - padding);
-	const end = new Date(+rangeEnd + before * 60000 + padding);
-	const body = buildTimeRangeReport(start.toISOString(), end.toISOString());
+	const start = new Date(+rangeStart - after * 60000);
+	const end = new Date(+rangeEnd + before * 60000);
+	// The server compares all-day events in UTC. Ask for a day more on both sides and
+	// select them in the workflow zone below.
+	const body = buildTimeRangeReport(
+		new Date(+start - dayMs).toISOString(),
+		new Date(+end + dayMs).toISOString(),
+	);
 	const work = [...targets];
 	const rows: Entry[][] = [];
 	const warnings: IDataObject[] = [];

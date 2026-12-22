@@ -111,6 +111,32 @@ describe('ICS feed — Get Many', () => {
 		expect(items[0].feedName).toBe('Public Holidays');
 	});
 
+	it('selects all-day events by the local day', async () => {
+		const holiday = (uid: string, start: string, end: string) =>
+			[
+				'BEGIN:VEVENT',
+				`UID:${uid}`,
+				'DTSTAMP:20260101T000000Z',
+				`DTSTART;VALUE=DATE:${start}`,
+				`DTEND;VALUE=DATE:${end}`,
+				`SUMMARY:${uid}`,
+				'END:VEVENT',
+			].join('\r\n');
+		const body = feed(
+			holiday('5th', '20260405', '20260406'),
+			holiday('6th', '20260406', '20260407'),
+			holiday('7th', '20260407', '20260408'),
+		);
+		for (const timezone of ['Europe/Berlin', 'America/New_York', 'Pacific/Auckland']) {
+			const { items } = await run({
+				params: { ...base, operation: 'getAll', timeMin: '2026-04-06', timeMax: '2026-04-07' },
+				body,
+				timezone,
+			});
+			expect(items.map((e) => e.summary)).toEqual(['6th']);
+		}
+	});
+
 	it('drops events outside the window, which a feed serves regardless', async () => {
 		const { items } = await run({
 			params: { ...base, operation: 'getAll', ...WINDOW },

@@ -99,7 +99,9 @@ export const automationFields: INodeProperties[] = [
 		required: true,
 	}),
 	field(task('createTask', 'edit'), 'Task Title', 'taskTitle', 'string', ''),
-	field(task('createTask', 'edit'), 'Due', 'due', 'dateTime', ''),
+	field(task('createTask', 'edit'), 'Due', 'due', 'dateTime', '', {
+		description: 'A date without a time, such as 2027-03-25, makes the task due on that whole day',
+	}),
 	field(multi, 'Additional Calendar Names or IDs', 'additionalCalendars', 'multiOptions', [], {
 		...calendarOptions,
 		typeOptions: { loadOptionsMethod: 'getIndividualCalendars' },

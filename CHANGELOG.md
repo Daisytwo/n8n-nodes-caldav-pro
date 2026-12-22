@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.2.4] - 2026-12-22
+
+### Fixed
+
+- **Get Many and Search return all-day events of the local day.** Calendar servers compare them in UTC. In Berlin, Today therefore also returned yesterday's all-day events, and in New York tomorrow's. ICS feeds had the same problem. The node now asks for one day more on both sides and selects the events itself. Availability and recurring all-day events were already correct.
+- **Event URL must name an event.** If it contained the address of a calendar with a single event, servers such as Radicale returned that event, and Delete removed the whole calendar. The node now refuses calendar addresses before sending a request. The same applies to Task URL.
+- **Changing the due date of a task replaces its old format.** A task with a time zone got a time in UTC next to the zone, which is not valid. A date without a time now makes the task due on that whole day, unless its start has a time.
+- **One unreadable task no longer hides all others.** Get Many for tasks skips it with a warning in the log and raises an error only if no task can be read.
+- **A date without a time starts at midnight in the workflow zone** if All Day is off. It was read as midnight UTC, which is 01:00 or 02:00 in Berlin.
+- **The description of End is correct for all-day events.** It said that you could give the last day. For several days, give the day after the last day: from the 24th to the 26th ends on the 27th. What the node stores stays the same. AI Agents read this description.
+
 ## [4.2.3] - 2026-12-16
 
 ### Fixed

@@ -277,6 +277,33 @@ export function seriesRecurrenceRule(raw: string): string | undefined {
 	}
 }
 
+/**
+ * Whether an event overlaps the requested window.
+ *
+ * An all-day event covers its dates in the reader's zone. A CalDAV server compares
+ * them in UTC, so in Berlin it also returns yesterday's event for "Today".
+ */
+export function eventInWindow(
+	event: CalDavEvent,
+	rangeStart: Date,
+	rangeEnd: Date,
+	localZone = 'UTC',
+): boolean {
+	const instant = (value?: string) => {
+		const date = event.allDay ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '') : null;
+		if (!date) return Date.parse(value ?? '');
+		const [year, month, day] = date.slice(1).map(Number);
+		return +wallClockToInstant({ year, month, day, hour: 0, minute: 0, second: 0 }, localZone);
+	};
+	const start = instant(event.start);
+	// An event we cannot place is kept: dropping it would hide it entirely.
+	if (!Number.isFinite(start)) return true;
+	const parsedEnd = instant(event.end);
+	// A zero-length event still occupies its start instant.
+	const end = parsedEnd > start ? parsedEnd : start + 1;
+	return end > rangeStart.getTime() && start < rangeEnd.getTime();
+}
+
 // Guard rails for pathological series (an RRULE with no UNTIL/COUNT over a wide
 // window, or a corrupt rule that fails to advance).
 const MAX_OCCURRENCES_PER_OBJECT = 1000;
@@ -310,20 +337,25 @@ export function expandCalendarObject(
 			return [];
 		}
 
+		const inWindow = (event: CalDavEvent) =>
+			!rangeStart || !rangeEnd || eventInWindow(event, rangeStart, rangeEnd, localZone);
 		const masters = vevents.filter((v: any) => !v.hasProperty('recurrence-id'));
 		const overrides = vevents.filter((v: any) => v.hasProperty('recurrence-id'));
 
 		// An object can arrive holding only overrides when the server trims the
 		// series to what matched. Report them as standalone events.
 		if (!masters.length) {
-			return overrides.map((v: any) => toCalDavEvent(v, url, etag, raw, undefined, localZone));
+			return overrides
+				.map((v: any) => toCalDavEvent(v, url, etag, raw, undefined, localZone))
+				.filter(inWindow);
 		}
 
 		const out: CalDavEvent[] = [];
 		for (const master of masters) {
 			const event = new ICAL.Event(master);
 			if (!rangeStart || !rangeEnd || !event.isRecurring()) {
-				out.push(toCalDavEvent(master, url, etag, raw, undefined, localZone));
+				const single = toCalDavEvent(master, url, etag, raw, undefined, localZone);
+				if (inWindow(single)) out.push(single);
 				continue;
 			}
 			for (const o of overrides) {

@@ -9,9 +9,11 @@ Drop it into a workflow to read, create, update, or delete calendar events — o
 
 [Deutsche Anleitung](README.de.md) · [Six example workflows](examples/) · [Editor screenshots](docs/screens.md) · [Test matrix](docs/testing.md)
 
-### Upgrading to 4.2.3
+### Upgrading to 4.2.4
 
 Check the **workflow time zone** before upgrading. An event time without a UTC offset or an explicit time zone now uses the workflow zone. For example, 14:00 in Europe/Berlin in July corresponds to 12:00 UTC. Supply both Start and End when changing Timezone or All Day. When reading a flight, the departure and arrival can use different time zones.
+
+For **all-day events** over several days, give the day after the last day as End. A holiday from the 24th to the 26th ends on the 27th. Earlier versions stored it the same way but described the field differently, so check the instructions of your AI Agents. Get Many and Search now select all-day events by the local day.
 
 **Update** reads a time without an offset in the zone stored with the event and uses the workflow zone only if the event has none. **Create or Update** always uses the workflow zone.
 
@@ -61,7 +63,7 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 
 ### Review an IMAP invitation
 
-Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.2.3](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.2.4](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
 
 1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
 2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.

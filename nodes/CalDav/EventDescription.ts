@@ -316,7 +316,7 @@ export const eventFields: INodeProperties[] = [
 		required: true,
 		default: "={{ $now.plus(1, 'hour') }}",
 		description:
-			'Event end time, in the same form as Start. Must be after Start. For all-day events you can give the last day inclusively (same day as Start for a one-day event) — it is converted to the exclusive end iCalendar requires.',
+			'Event end time, in the same form as Start. Must be after Start. For all-day events give the day after the last day: from the 24th to the 26th ends on the 27th. The same day as Start also gives a one-day event.',
 		displayOptions: {
 			show: {
 				resource: ['event'],
@@ -359,7 +359,7 @@ export const eventFields: INodeProperties[] = [
 		type: 'dateTime',
 		default: '',
 		description:
-			'New end time. Leave empty to keep the stored one. Must be given together with Start.',
+			'New end time. Leave empty to keep the stored one. Must be given together with Start. For all-day events give the day after the last day.',
 		displayOptions: {
 			show: {
 				resource: ['event'],
