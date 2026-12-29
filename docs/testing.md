@@ -1,6 +1,6 @@
 # Testing
 
-These results are from 29 December 2026 and cover the changes listed under Unreleased in the [changelog](../CHANGELOG.md). The [provider workflow](../.github/workflows/providers.yml) repeats the provider tests, the invitation test and the update in n8n on pull requests. See the run for the specific commit for results.
+These results are from 29 December 2026 and cover 4.3.0. The [provider workflow](../.github/workflows/providers.yml) repeats the provider tests, the invitation test and the update in n8n on pull requests. See the run for the specific commit for results.
 
 The [IMAP AI integration suite](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/scripts/caldav.mjs) uses a local GreenMail mailbox and a separate Radicale store. It checks approvals with simulated decisions. No external accounts are required.
 
@@ -8,7 +8,7 @@ The [IMAP AI integration suite](https://github.com/Daisytwo/n8n-nodes-imap-ai/bl
 
 The provider test runs the compiled node and trigger with an n8n context adapter and real HTTP requests. It creates two uniquely named calendars on a disposable loopback instance, then removes only those collections. It does not use a production account. No account at iCloud, SOGo or Infomaniak was used. What is special about their answers is covered by unit tests with a simulated server.
 
-| Operation | Radicale 3.9.3 | Nextcloud 32.0.15 |
+| Operation | Radicale 3.9.3 | Nextcloud 32.0.15 and 35.0.4 |
 | --- | --- | --- |
 | Discover and list calendars | Passed | Passed |
 | Upsert, update by UID and read back | Passed | Passed |
@@ -41,7 +41,7 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 
 ## Invitations
 
-[`scripts/scheduling.sh`](../scripts/scheduling.sh) starts the calendar server library that Nextcloud is built on (sabre/dav 4.7.1) with its scheduling plugin. A stand-in for the mail server records who would get an email. The same steps were repeated by hand on Nextcloud 32.0.15 with a local mail server, with the same results.
+[`scripts/scheduling.sh`](../scripts/scheduling.sh) starts the calendar server library that Nextcloud is built on (sabre/dav 4.7.1) with its scheduling plugin. A stand-in for the mail server records who would get an email. The same steps were repeated by hand on Nextcloud 32.0.15 and 35.0.4 with a local mail server, with the same results.
 
 | Step | Emails |
 | --- | --- |
@@ -58,6 +58,18 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 ## Update in n8n
 
 [`scripts/n8n.mjs`](../scripts/n8n.mjs) installs the published version in n8n 2.50.20 and runs saved workflows with node versions 1 and 2. It then installs the new build and runs the same workflows again, and one with node version 3. In a running n8n, the calendar lists, the test of both credentials, a self-signed certificate, a server that does not answer, the ICS feed and the trigger were checked as well.
+
+The package was also installed in n8n 3.7.6, in an isolated instance with its own Radicale calendars.
+
+| Check in n8n 3.7.6 | Result |
+| --- | --- |
+| Update from 4.2.3 and 4.2.4 through the same calls as in the editor | Passed |
+| Saved workflows return the same after the update and after a restart | Passed |
+| A trigger that is active during the update and the restart reports every change once | Passed |
+| Create, update, move and import events, check availability and edit tasks with node version 3 | Passed |
+| An AI Agent creates, lists and checks events, and corrects a date after the error message | Passed, with a stand-in for the language model |
+| Test of the credential, calendar list in the editor, self-signed certificate, timeout | Passed |
+| A redirect to another host does not get the password | Passed |
 
 ## Reading compared with another library
 

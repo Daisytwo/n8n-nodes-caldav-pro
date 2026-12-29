@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.3.0] - 2026-12-29
 
 Check two things before you update. Dates that are not ISO 8601, such as 04.05.2027, now stop with an error instead of ending up on another day. New nodes use version 3, in which Event URL has to belong to the selected calendar. Existing nodes keep their version.
 
@@ -52,7 +52,8 @@ Check two things before you update. Dates that are not ISO 8601, such as 04.05.2
 - **Addresses match whatever characters they escape.** user@example.org and user%40example.org name the same calendar.
 - **A write counts as done only if the server says so.** Status 207 can contain a failure. Move could then delete the original without having a copy.
 - **Incomplete answers of the server are named as such.** Reads return the warning `RESULT_INCOMPLETE`, and availability checks advise a shorter period.
-- **Error messages name the input item** and say what to do about a missing answer or an untrusted certificate. The calendar list of the trigger marks read-only calendars and never shows the address of the server in an error.
+- **A server that does not answer is given up sooner.** The search for the calendars waited the full time on up to five addresses, one after the other. It now stops after the second.
+- **Error messages name the input item** and say what to do about a missing answer or an untrusted certificate, also if the workflow continues on an error or an AI Agent uses the node. The calendar list of the trigger marks read-only calendars and never shows the address of the server in an error.
 
 ## [4.2.4] - 2026-12-22
 
