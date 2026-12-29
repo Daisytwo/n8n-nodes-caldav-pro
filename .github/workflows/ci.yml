@@ -48,6 +48,10 @@ jobs:
 
       - run: npm test
 
+      # The computer that runs n8n is often in UTC, and the calendar is not.
+      - name: Repeat the tests in other time zones
+        run: for zone in Europe/Berlin America/New_York Asia/Tokyo; do TZ=$zone npm test; done
+
       # Exercises the same script the live smoke test runs, against an
       # in-memory CalDAV server — no credentials, no network.
       - name: Smoke test (offline)

@@ -46,3 +46,34 @@ jobs:
             sleep 2
           done
           node scripts/provider.mjs --nextcloud
+  # Moving or changing a meeting must not send emails that nobody asked for.
+  scheduling:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci && npm run build
+      - run: composer require --no-interaction --working-dir="$RUNNER_TEMP" sabre/dav:4.7.1
+      - run: bash scripts/scheduling.sh "$RUNNER_TEMP/vendor"
+  # Workflows that were saved with the published version have to run after the update.
+  n8n:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          # n8n 2.50 does not start on Node 22.
+          node-version: '24'
+          cache: npm
+      - run: npm ci && npm run build
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install radicale==3.9.3
+      - run: npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/n8n" n8n@2.50.20
+      - run: bash scripts/radicale.sh scripts/n8n.mjs
+        env:
+          N8N_BIN: ${{ runner.temp }}/n8n/node_modules/.bin/n8n
