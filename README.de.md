@@ -85,10 +85,10 @@ Teilnehmer einzutragen benachrichtigt noch niemanden. Füge unter **Additional F
 | Send Invitations | Was passiert |
 | --- | --- |
 | Eingeschaltet | Der Server lädt neue Teilnehmer ein und teilt den anderen Änderungen mit. |
-| Hinzugefügt und ausgeschaltet | Niemand wird benachrichtigt. |
+| Hinzugefügt und ausgeschaltet | Die Node bittet den Server, niemanden zu benachrichtigen. |
 | Nicht hinzugefügt | Der Server entscheidet. Meist benachrichtigt er Teilnehmer nur bei Terminen, die schon einen Organisator haben. |
 
-Löschst du eine Besprechung, die du organisierst, bekommen alle eine Absage. **Move**, **Duplicate** und **Import ICS** benachrichtigen niemanden. Wer zugesagt hat, steht nach dem Lesen in `attendeeDetails`.
+Löschst du eine Besprechung, die du organisierst, bekommen alle eine Absage. Bei **Move**, **Duplicate** und **Import ICS** bittet die Node den Server, niemanden zu benachrichtigen. Nextcloud und sabre/dav halten sich daran. Von anderen Servern verlangt der Standard das nicht. Wer zugesagt hat, steht nach dem Lesen in `attendeeDetails`.
 
 ## Schreibvorgänge prüfen
 
@@ -99,7 +99,7 @@ Löschst du eine Besprechung, die du organisierst, bekommen alle eine Absage. **
 - **Require Strong ETag** bricht ab, wenn der Server kein starkes ETag liefert. Ohne ETag merkt er nicht, wenn jemand den Termin gleichzeitig ändert.
 - **Return Full Event** liest den gespeicherten Termin erneut. Bei `WRITE_SUCCEEDED_READBACK_FAILED` ist die Änderung bereits erfolgt. Prüfe den Termin per Get, bevor du den Vorgang wiederholst.
 - **Occurrence** erwartet die ursprüngliche `recurrenceId`. Beim Verschieben einer einzelnen Wiederholung entsteht im Ziel ein eigenständiger Termin mit neuer UID. Die Quelle erhält eine Ausnahme. **Entire Series** bestätigt eine Änderung an allen Wiederholungen. Wähle genau einen der beiden Wege.
-- **Move** lässt den Server verschieben. Der Termin bleibt dabei unverändert, und niemand bekommt eine Absage. Kann der Server das nicht, legt die Node eine Kopie an und löscht das Original. Wird das Löschen abgelehnt, entfernt sie die Kopie wieder.
+- **Move** lässt den Server verschieben, der Termin bleibt dabei unverändert. Kann der Server das nicht, legt die Node eine Kopie an und löscht das Original. In beiden Fällen bittet sie den Server, niemanden zu benachrichtigen. Wird das Löschen abgelehnt, entfernt sie die Kopie wieder, außer jemand hat sie inzwischen geändert.
 - **Respond** aktualisiert den Teilnahmestatus einer bestehenden Adresse. Der Server entscheidet über die Zustellung einer Antwort. **Attachment URLs** setzt HTTPS-Verweise. Ein Dateiupload ist nicht enthalten.
 - **Import ICS** speichert alle Termine einer Datei und gibt für jeden ein Element zurück. Aufgaben in der Datei werden übergangen. Einladungen gehören zu **Preview Invitation**. Schlägt ein Termin fehl, steht im Fehler, wie viele davor gespeichert sind. Wiederhole den Import dann mit **Skip** oder **Update Existing Event** bei **Duplicate Handling**. Die Aktualisierung ersetzt das gesamte Objekt.
 
@@ -111,6 +111,10 @@ Bei neuen Nodes ist **Continue with Warning** für mehrere Kalender voreingestel
 
 Eine Serie wird bis zu 10.000 Terminen pro Abfrage aufgelöst. Darüber hinaus meldet die Node `RECURRENCE_LIMIT_REACHED` als Warnung. Verfügbarkeitsabfragen und ICS-Feeds brechen dann mit einem Fehler ab.
 
+Gibt der Server nur einen Teil der Termine zurück, steht `RESULT_INCOMPLETE` in der Warnung. Verfügbarkeitsabfragen brechen dann ab. Ein kürzerer Zeitraum hilft.
+
+Nextcloud und andere Server auf Basis von sabre/dav finden bei der Suche nach einem Zeitraum die meisten Termine einer Serie nicht, wenn sie Zusatztermine (RDATE) enthält. Die Node kann das nicht erkennen, eine solche Zeit kann also frei aussehen. Nur wenige Kalender-Apps legen solche Serien an.
+
 Puffer erweitern belegte Zeiten vor und nach jedem Termin. Abgesagte Termine werden ignoriert. Transparente und ganztägige Termine sind konfigurierbar. Feiertage kannst du als zusätzliche Kalender einbeziehen oder bei der Terminsuche unter **Exclude Holidays** als kommagetrennte lokale Daten im Format YYYY-MM-DD angeben.
 
 ## Verbindung einstellen
@@ -121,7 +125,7 @@ Trage für iCloud `https://caldav.icloud.com/` ein. Dort hat jedes Konto einen e
 
 ## Trigger einrichten
 
-Wähle einen Kalender und das gewünschte Ereignis. Der erste reguläre Durchlauf speichert den Ausgangszustand. Er kommt meist mit zwei Anfragen aus, egal wie viele Termine es gibt. **Emit Existing Events** kann vorhandene Termine als neu melden. Im manuellen Test zeigt der Trigger eine Vorschau mit bis zu zehn Terminen. Die Vorschau verändert den gespeicherten Stand nicht.
+Wähle einen Kalender und das gewünschte Ereignis. Der erste reguläre Durchlauf speichert den Ausgangszustand. Er kommt meist mit zwei Anfragen aus, egal wie viele Termine es gibt. Listet der Server nur einen Teil des Kalenders auf, bricht der Durchlauf mit einem Fehler ab, denn die fehlenden Termine sähen gelöscht aus. **Emit Existing Events** kann vorhandene Termine als neu melden. Im manuellen Test zeigt der Trigger eine Vorschau mit bis zu zehn Terminen. Die Vorschau verändert den gespeicherten Stand nicht.
 
 Der Trigger ruft bis zu 100 Änderungen pro Anfrage ab. Fehlen Daten oder unterstützt der Server diese Sammelabfrage nicht, lädt die Node Termine einzeln. Bei einem unlesbaren Eintrag protokolliert sie eine Warnung und prüft ihn bei einer Änderung des ETags erneut. Verweigert der Server einen einzelnen Termin (403, 404 oder 410), erscheint eine Warnung, die übrigen Änderungen werden trotzdem gemeldet, und die Node fragt den Termin bei jeder Abfrage erneut an. Im Log steht nur der Dateiname, nicht die vollständige URL.
 

@@ -99,6 +99,8 @@ Check, conflicts and busy times include events that overlap the requested interv
 - Stop Workflow propagates errors. Continue with Warning adds a calendarReport to partial results, including a warning-only item if there are no matching events. Skip Calendar keeps the older best-effort output. All three fail if there is no successful calendar.
 - Summarize Results produces one item with events, complete, warnings, calendar counts and truncated. Check both complete and truncated before assuming you received all events.
 - A series is expanded up to 10,000 dates per query. Beyond that, reads report `RECURRENCE_LIMIT_REACHED` as a warning, and availability checks and ICS feeds stop with an error.
+- If the server returns only part of the events, reads report `RESULT_INCOMPLETE` and availability checks stop with an error. A shorter period helps.
+- Nextcloud and other servers built on sabre/dav do not find most dates of a series that has additional dates (RDATE) when they search a period. The node cannot notice that, so such a time can look free. Few calendar apps create these series.
 - Availability never recommends slots from partial data. Check, conflicts and slots return available=null when incomplete. Get Busy Times reports coverage together with observed intervals.
 - Compact returns short titles, local times, UID and occurrence identifiers. Standard omits raw data. Full includes iCalendar data. Use Simplify Setting preserves the previous behavior.
 
@@ -110,7 +112,7 @@ Import ICS stores every event of a file and returns one item for each. Tasks in 
 
 Dry Run previews a change without PUT, MOVE or DELETE. Return Full Event reads back the committed resource. A WRITE_SUCCEEDED_READBACK_FAILED warning means the write succeeded. Check the URL with Get before retrying.
 
-Move lets the server move the event, so everything in it stays as it is and nobody is notified. If the server cannot do that, the node creates a copy and deletes the original. If deleting is refused, it removes the copy again. Moving a single occurrence creates a detached event with a fresh UID, then excludes its original slot from the source. A whole-series move preserves the UID. Duplicate always creates a fresh UID.
+Move lets the server move the event, so everything in it stays as it is. If the server cannot do that, the node creates a copy and deletes the original. Either way, it asks the server to notify nobody. If deleting is refused, it removes the copy again, unless somebody has changed the copy in the meantime. Moving a single occurrence creates a detached event with a fresh UID, then excludes its original slot from the source. A whole-series move preserves the UID. Duplicate always creates a fresh UID.
 
 The node uses the ETag of an event so that it never overwrites a change that somebody else made in the meantime. Some servers send no strong ETag. Turn on Require Strong ETag for Update, Delete, Move and Respond to stop in that case.
 
@@ -127,14 +129,14 @@ Adding attendees alone notifies nobody. To invite them, add **Send Invitations**
 | Send Invitations | What happens |
 | --- | --- |
 | On | The server invites new attendees and tells the others about changes. |
-| Added and left off | Nobody is notified. |
+| Added and left off | The node asks the server to notify nobody. |
 | Not added | The server decides. Usually it notifies the attendees of events that already have an organizer. |
 
-Deleting a meeting that you organize cancels it for everybody, as in any calendar app. Move, Duplicate and Import ICS never notify anybody. Get returns every answer in `attendeeDetails`.
+Deleting a meeting that you organize cancels it for everybody, as in any calendar app. Move, Duplicate and Import ICS ask the server to notify nobody. Nextcloud and sabre/dav do so. The standard does not demand it from other servers. Get returns every answer in `attendeeDetails`.
 
 ### CalDAV Trigger
 
-Select a calendar and a poll interval. Changes use sync-collection where supported and fall back to an ETag listing. The trigger fetches up to 100 changed resources per calendar-multiget request. It falls back to individual reads for missing data or unsupported servers. An unreadable event produces a warning and is retried when its ETag changes. An event the server lists but refuses to return (403, 404 or 410) produces one warning, does not hold back other changes and is retried on every poll. Log messages name the file, not the full URL. The initial poll establishes a baseline unless Emit Existing Events is enabled. It usually needs two requests, however many events there are. Manual runs preview up to ten existing events and never advance the saved snapshot. n8n stops a poll after 45 seconds, so the trigger waits 35 seconds at most for one answer. Changes refer to resources, including entire series. Deletions carry the previous UID and URL.
+Select a calendar and a poll interval. Changes use sync-collection where supported and fall back to an ETag listing. The trigger fetches up to 100 changed resources per calendar-multiget request. It falls back to individual reads for missing data or unsupported servers. An unreadable event produces a warning and is retried when its ETag changes. An event the server lists but refuses to return (403, 404 or 410) produces one warning, does not hold back other changes and is retried on every poll. Log messages name the file, not the full URL. The initial poll establishes a baseline unless Emit Existing Events is enabled. It usually needs two requests, however many events there are. If the server lists only part of the calendar, the poll stops with an error, because the missing events would look deleted. Manual runs preview up to ten existing events and never advance the saved snapshot. n8n stops a poll after 45 seconds, so the trigger waits 35 seconds at most for one answer. Changes refer to resources, including entire series. Deletions carry the previous UID and URL.
 
 For Starts Soon and Ends Soon, poll more frequently than the configured lead time. Each reminder is keyed by UID, original slot and boundary time. The state lives in workflow static data. Missed intervals and failed workflow executions can cause lost or repeated notifications.
 

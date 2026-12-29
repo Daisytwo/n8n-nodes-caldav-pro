@@ -10,7 +10,7 @@ Check two things before you update. Dates that are not ISO 8601, such as 04.05.2
 
 ### Added
 
-- **Send Invitations** in Additional Fields lets the server invite attendees, or keeps it from notifying anybody. The sender is the address that the server lists for the account, or the one in **Organizer Email**. Until now, attendees were stored without an organizer, and servers such as Nextcloud invited nobody.
+- **Send Invitations** in Additional Fields lets the server invite attendees, or asks it to notify nobody. The sender is the address that the server lists for the account, or the one in **Organizer Email**. Until now, attendees were stored without an organizer, and servers such as Nextcloud invited nobody.
 - **Show As, Status and Categories** can be set. Reads also return the organizer and, in `attendeeDetails`, the answer of every attendee.
 - **Import ICS reads files with several events** and files with METHOD:PUBLISH, such as a calendar backup. It returns one item per event.
 - **Tasks have a description and a priority.** The list can be limited to open or completed tasks, and a due date can be removed.
@@ -31,10 +31,11 @@ Check two things before you update. Dates that are not ISO 8601, such as 04.05.2
 
 ### Fixed
 
-- **Move no longer cancels a meeting.** The event was copied and deleted. On Nextcloud, all attendees got a cancellation, and moving an accepted invitation declined it. The server now moves the event itself. Where it cannot, nobody is notified, and the copy is removed if the original cannot be deleted. Duplicate and Import do not notify anybody either.
+- **Move no longer cancels a meeting.** The event was copied and deleted. On Nextcloud, all attendees got a cancellation, and moving an accepted invitation declined it. The server now moves the event itself. Where it cannot, the node still copies and deletes, but asks the server to notify nobody, which Nextcloud respects. If the original cannot be deleted, the copy is removed, unless somebody has changed it. Duplicate and Import ask for the same.
 - **The last date of a series is no longer missing.** It was left out if the series ends at a time in UTC and the event has no time zone definition, as many programs write it.
 - **Cancelled dates stay cancelled.** A repeated or outdated exception brought them back.
 - **A series with additional dates keeps its first date**, and no date is listed twice. A series that ends before it starts still has its first date.
+- **Additional dates can have a length of their own** (RDATE as a period), which made the event unreadable, **or be given in another time zone**, which moved them.
 - **Hourly and other frequent series that began years ago are found.** The node gave up before it reached the present. Reading old daily series is also about 100 times faster.
 - **A time without a zone no longer depends on the computer that runs n8n.** It counts in the zone that the calendar names, or else in the workflow zone.
 - **The hour that occurs twice in autumn is the first one**, and a duration in hours is exact when the clocks change.
@@ -45,10 +46,12 @@ Check two things before you update. Dates that are not ISO 8601, such as 04.05.2
 - **Preview Invitation finds the same conflicts as Check Availability**, also for all-day events shortly after midnight.
 - **Availability reads Time Min and Time Max in the selected time zone.**
 - **The preview of a deletion shows the chosen date** with its own time and title.
-- **The due date of a task fits its start.** It replaces a duration, has no time if the start has none, and cannot lie before the start.
+- **The due date of a task fits its start.** It replaces a duration, has no time if the start has none, and cannot lie before the start. If the start has a time, a date alone changes only the day. A reminder from an iPhone has the same moment as start, due date and alarm. They move together. Before, it still rang at the old time.
 - **Update keeps the answers of attendees who stay.** They were reset to unanswered.
 - **The first poll of the trigger usually needs only two requests.** It read every event before, one by one on some servers, which could take longer than n8n allows. It also copes with long lists that the server cuts off, and with a server that answers sync reports with status 500.
 - **Addresses match whatever characters they escape.** user@example.org and user%40example.org name the same calendar.
+- **A write counts as done only if the server says so.** Status 207 can contain a failure. Move could then delete the original without having a copy.
+- **Incomplete answers of the server are named as such.** Reads return the warning `RESULT_INCOMPLETE`, and availability checks advise a shorter period.
 - **Error messages name the input item** and say what to do about a missing answer or an untrusted certificate. The calendar list of the trigger marks read-only calendars and never shows the address of the server in an error.
 
 ## [4.2.4] - 2026-12-22
