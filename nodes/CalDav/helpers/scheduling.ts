@@ -5,8 +5,9 @@ import type { CalDavPerson } from '../types';
 const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+$/;
 
 /**
- * The server sends no invitations, updates or cancellations for a request with
- * this header (RFC 6638, section 8.1). SabreDAV and Nextcloud follow it.
+ * Asks the server to send no invitations, updates or cancellations for a request.
+ * RFC 6638, section 8.1, only demands that when an attendee deletes an event.
+ * SabreDAV and Nextcloud do it for every write.
  */
 export const SILENT = { 'Schedule-Reply': 'F' };
 

@@ -143,6 +143,85 @@ describe('later polls', () => {
 		expect(Object.keys(dav.state.state.snapshot.entries)).toHaveLength(2);
 		expect((await dav.next()).found).toEqual([]);
 	});
+	it.each([410, 412])('start over if an old sync token is refused with %i', async (statusCode) => {
+		let expired = false;
+		const dav = start({
+			answer: ({ body }) =>
+				expired && /<d:sync-token>\d+</.test(body) ? { statusCode } : undefined,
+		});
+		await dav.next();
+		expired = true;
+		dav.remove(work + '2.ics');
+		expect((await dav.next()).found).toEqual(['deleted 2']);
+	});
+	/** Only the first event, and a line that says that there are more. */
+	const cutOff = (token = ''): Answer => ({
+		statusCode: 207,
+		body: multistatus(
+			row('/cal/work/0.ics', '<d:getetag>"1"</d:getetag>') +
+				rowStatus('/cal/work/', '507 Insufficient Storage') +
+				token,
+		),
+	});
+	it('never mistake events that are missing from an incomplete list for deleted', async () => {
+		let incomplete = false;
+		const dav = start({
+			answer: (request) => {
+				if (kind(request) === 'sync-collection') return { statusCode: 405 };
+				return incomplete && kind(request) === 'list' ? cutOff() : undefined;
+			},
+		});
+		await dav.next();
+		const before = structuredClone(dav.state.state);
+		incomplete = true;
+		await expect(dav.next()).rejects.toThrow('listed only part of this calendar');
+		expect(dav.state.state).toEqual(before);
+		// A preview only needs a few events.
+		expect(await dav.poll('changed', {}, 'manual')).toMatchObject([{ uid: '0', preview: true }]);
+		incomplete = false;
+		dav.remove(work + '2.ics');
+		expect((await dav.next()).found).toEqual(['deleted 2']);
+		expect((await dav.next()).found).toEqual([]);
+	});
+	it.each([true, false])(
+		'compare all ETags if sync reports get stuck, first poll %s',
+		async (stuckFromTheStart) => {
+			let stuck = stuckFromTheStart;
+			const dav = start({
+				answer: (request) =>
+					stuck && kind(request) === 'sync-collection'
+						? cutOff('<d:sync-token>same</d:sync-token>')
+						: undefined,
+			});
+			await dav.next();
+			expect(Object.keys(dav.state.state.snapshot.entries)).toHaveLength(3);
+			stuck = true;
+			dav.remove(work + '2.ics');
+			expect((await dav.next()).found).toEqual(['deleted 2']);
+		},
+	);
+	it('go on later if a sync report has too many parts', async () => {
+		let endless = false;
+		let part = 0;
+		const dav = start({
+			answer: (request) =>
+				endless && kind(request) === 'sync-collection'
+					? cutOff(`<d:sync-token>part ${++part}</d:sync-token>`)
+					: undefined,
+		});
+		// The first poll has to know everything, so it does not rely on such a report.
+		endless = true;
+		await dav.next();
+		expect(dav.state.state.snapshot.token).toBeUndefined();
+		expect(Object.keys(dav.state.state.snapshot.entries)).toHaveLength(3);
+		delete dav.state.state;
+		endless = false;
+		await dav.next();
+		endless = true;
+		part = 0;
+		expect((await dav.next()).found).toEqual([]);
+		expect(dav.state.state.snapshot.token).toBe('part 1000');
+	});
 	it('recognize an event whatever spelling an answer uses', async () => {
 		const calendar = 'https://dav.example.org/cal/me%40x/';
 		const options = { files: { [calendar + 'a.ics']: event('a', ...oneHour) } };

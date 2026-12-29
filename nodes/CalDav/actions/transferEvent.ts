@@ -8,7 +8,7 @@ import {
 	resolveDefaultCalendar,
 	type DavResponse,
 } from '../GenericFunctions';
-import { copyCalendar } from '../helpers/calendarObject';
+import { copyCalendar, sameContent } from '../helpers/calendarObject';
 import { httpStatus } from '../helpers/errors';
 import type { EventSession } from '../helpers/eventSession';
 import { SILENT } from '../helpers/scheduling';
@@ -74,6 +74,27 @@ async function moveError(session: EventSession, target: string, error: unknown):
 	);
 }
 
+/**
+ * The copy in the version that this node has written, or undefined if somebody may have
+ * changed it since. Not every server names the version when it stores a file. Then the
+ * content decides.
+ */
+async function ownCopy(
+	session: EventSession,
+	target: string,
+	created: DavResponse,
+	copy: string,
+): Promise<DavResponse | undefined> {
+	if (ifMatchHeader(created.headers.etag)) return created;
+	try {
+		const stored = await session.read(target);
+		if (ifMatchHeader(stored.headers.etag) && sameContent(stored.body, copy)) return stored;
+	} catch {
+		// Unreadable is not the same as unchanged.
+	}
+	return undefined;
+}
+
 /** Copy to the target, then take the event out of the source. Undo the copy if that is refused. */
 async function moveByCopy(
 	session: EventSession,
@@ -85,25 +106,32 @@ async function moveByCopy(
 ): Promise<DavResponse> {
 	const created = await session.save(target, copy, undefined, SILENT);
 	const failure = await (
-		rest ? session.save(source, rest, stored, SILENT) : session.remove(source, stored, SILENT)
+		rest ? session.put(source, rest, stored, SILENT) : session.remove(source, stored, SILENT)
 	).then(
 		() => undefined,
 		(error: unknown) => ({ status: httpStatus(error) }),
 	);
 	if (!failure) return created;
-	// Only undo the copy if the source certainly still has the event.
+	const fail = (message: string): never => {
+		throw new NodeOperationError(session.ctx.getNode(), message, { itemIndex: session.item });
+	};
+	if (!DELETE_REFUSED.includes(failure.status))
+		fail(
+			`Target copy exists at ${target}; verify whether the source still exists at ${source}. Manual cleanup may be required.`,
+		);
+	// The source certainly still has the event, so the copy can go, unless somebody has changed it.
+	const own = await ownCopy(session, target, created, copy);
 	const undone =
-		DELETE_REFUSED.includes(failure.status) &&
-		(await session.remove(target, created, SILENT).then(
+		!!own &&
+		(await session.remove(target, own, SILENT).then(
 			() => true,
 			() => false,
 		));
-	throw new NodeOperationError(
-		session.ctx.getNode(),
+	const refused = `The source calendar refused to remove the event (HTTP ${failure.status}).`;
+	return fail(
 		undone
-			? `The source calendar refused to remove the event (HTTP ${failure.status}). The copy was deleted again, so nothing has changed.`
-			: `Target copy exists at ${target}; verify whether the source still exists at ${source}. Manual cleanup may be required.`,
-		{ itemIndex: session.item },
+			? `${refused} The copy was deleted again, so nothing has changed.`
+			: `${refused} The copy could not be deleted safely, so the event may now exist twice: at ${source} and at ${target}.`,
 	);
 }
 

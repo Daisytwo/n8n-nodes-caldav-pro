@@ -11,10 +11,11 @@ import {
 	platformZone,
 	readCalendar,
 	timeInZone,
+	utcTime,
 	workflowDate,
 } from './timezone';
 import { applyPatchFields, bumpRevision, type PatchEventInput } from './builder';
-import { describe, endFor, instantIn, overlaps, tzidOf } from './eventFields';
+import { addDuration, describe, endFor, instantIn, overlaps, tzidOf } from './eventFields';
 import { addTimezones } from './vtimezone';
 
 type Component = InstanceType<typeof ICAL.Component>;
@@ -83,11 +84,18 @@ interface Series {
 	start: any;
 	/** Start and rules alone, in the form that ical.js expands correctly. */
 	pattern: any;
+	/** The end of additional dates that have a length of their own, by the slot. */
+	ends: Map<string, any>;
 	/** Changed single dates by the slot they replace. */
 	overrides: Map<string, any>;
 	/** Whether a change also applies to all later dates. */
 	ranged: boolean;
 	isExcluded: (slot: any) => boolean;
+}
+
+/** Everything about a series is shown and written back with its own zone or in UTC. */
+function inSeriesZone(time: any, start: any): any {
+	return time.isDate || time.zone === start.zone ? time.clone() : utcTime(instantOf(time));
 }
 
 /** Reduce a series to its rules and repair what ical.js reads differently from the servers. */
@@ -116,13 +124,22 @@ function patternOf(master: any, start: any): any {
 	const extra = master
 		.getAllProperties('rdate')
 		.flatMap((property: any) => property.getValues())
-		.map((value: any) => (value.start ?? value).clone());
+		.map((value: any) => inSeriesZone(value.start ?? value, start));
 	if (extra.length) {
 		// Without a rule, ical.js returns the additional dates but not the start.
 		if (!pattern.hasProperty('rrule')) extra.push(start.clone());
 		add('rdate', extra);
 	}
 	return pattern;
+}
+
+/** Additional dates can be periods, which do not take as long as the first date. */
+function periodEnds(master: any, start: any): Map<string, any> {
+	const ends = new Map<string, any>();
+	for (const property of master.getAllProperties('rdate'))
+		for (const { start: slot, end, duration } of property.getValues())
+			if (slot) ends.set(slotKey(slot), inSeriesZone(end ?? addDuration(slot, duration), start));
+	return ends;
 }
 
 /** Collect a series from a resolved calendar. */
@@ -155,6 +172,7 @@ function openSeries(calendar: Component, master: any, localZone: string): Series
 	return {
 		start,
 		pattern: patternOf(master, start),
+		ends: periodEnds(master, start),
 		overrides,
 		ranged,
 		isExcluded: (slot) =>
@@ -251,10 +269,15 @@ export function occurrencesIn(
 		const event: any = new ICAL.Event(master, {
 			exceptions: series.ranged ? [...series.overrides.values()] : [],
 		});
-		// Later dates can only be longer than the first by the offset between two zones.
-		const length =
-			instantIn(endFor(master, series.start), localZone) - instantIn(series.start, localZone);
-		const earliest = series.ranged ? -Infinity : from - Math.max(0, length) - 2 * DAY;
+		// Apart from periods, later dates are longer than the first only by the offset between
+		// two zones.
+		let longest = Math.max(
+			0,
+			instantIn(endFor(master, series.start), localZone) - instantIn(series.start, localZone),
+		);
+		for (const [slot, end] of series.ends)
+			longest = Math.max(longest, +instantOf(end) - Number(slot));
+		const earliest = series.ranged ? -Infinity : from - longest - 2 * DAY;
 		const slots = slotsOf(series, earliest);
 		for (let count = 0; ; ) {
 			const { value: slot, done } = slots.next();
@@ -263,12 +286,14 @@ export function occurrencesIn(
 				break;
 			}
 			if (instantIn(slot, localZone) >= to) break;
-			if (+instantOf(slot) < earliest || series.overrides.has(slotKey(slot))) continue;
+			const key = slotKey(slot);
+			if (+instantOf(slot) < earliest || series.overrides.has(key)) continue;
 			const before = occurrences.length;
 			const details = series.ranged ? event.getOccurrenceDetails(slot) : undefined;
 			const component = details?.item.component ?? master;
 			const start = details?.startDate ?? slot;
-			add({ component, start, end: endFor(component, start), slot });
+			const end = component === master ? series.ends.get(key) : undefined;
+			add({ component, start, end: end ?? endFor(component, start), slot });
 			if (occurrences.length === before) continue;
 			if (++count > MAX_OCCURRENCES) {
 				occurrences.pop();
@@ -521,17 +546,23 @@ export function patchOccurrence(
 		const dtstart = master.getFirstProperty('dtstart');
 		override.addProperty(dateLike('recurrence-id', dtstart, slot, override));
 
-		// Start the override at the slot the rule generated, keeping the series'
-		// duration, so a patch that only changes the title leaves the time alone.
+		// Start the override at the slot the rule generated, keeping the duration of
+		// this date, so a patch that only changes the title leaves the time alone.
 		override.removeAllProperties('dtstart');
 		override.addProperty(dateLike('dtstart', dtstart, slot, override));
-		const dtend = master.getFirstProperty('dtend');
-		if (dtend) {
-			const { zone } = masterView.getFirstPropertyValue('dtend');
-			const end = endFor(masterView, slot);
-			override.removeAllProperties('dtend');
+		const own = edit.series?.ends.get(slotKey(slot));
+		const name = master.hasProperty('dtend') ? 'dtend' : 'dtstart';
+		if (own || name === 'dtend') {
+			const { zone } = masterView.getFirstPropertyValue(name);
+			const end = own ?? endFor(masterView, slot);
+			for (const old of ['dtend', 'duration']) override.removeAllProperties(old);
 			override.addProperty(
-				dateLike('dtend', dtend, end.isDate ? end : timeInZone(instantOf(end), zone), override),
+				dateLike(
+					'dtend',
+					master.getFirstProperty(name),
+					end.isDate ? end : timeInZone(instantOf(end), zone),
+					override,
+				),
 			);
 		}
 		calendar.addSubcomponent(override);

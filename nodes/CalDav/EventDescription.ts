@@ -56,7 +56,7 @@ export const eventOperations: INodeProperties[] = [
 				name: 'Move',
 				value: 'move',
 				description:
-					'Move to another calendar without notifying attendees. A detached occurrence gets a new UID.',
+					'Move to another calendar and ask the server not to notify attendees. A detached occurrence gets a new UID.',
 				action: 'Move an event',
 			},
 			{
@@ -519,7 +519,7 @@ export const eventFields: INodeProperties[] = [
 				type: 'boolean',
 				default: false,
 				description:
-					'Whether the server should email invitations and changes to the attendees. This needs a server that sends invitations, such as Nextcloud. If you add this field and leave it off, nobody is notified. Without this field, the server decides. It then only notifies people about events that already have an organizer.',
+					'Whether the server should email invitations and changes to the attendees. This needs a server that sends invitations, such as Nextcloud. If you add this field and leave it off, the server is asked to notify nobody. Without this field, the server decides. It then only notifies people about events that already have an organizer.',
 			},
 			{
 				displayName: 'Show As',

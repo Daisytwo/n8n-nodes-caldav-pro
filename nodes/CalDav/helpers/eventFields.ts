@@ -18,11 +18,21 @@ export function overlaps(start: number, end: number, from: number, to: number): 
 }
 
 /**
- * The end of a date that begins at `start`.
- *
- * With DTEND, every date of a series has the exact duration of the first one. In
- * DURATION, days follow the calendar and hours are exact, which differs when the
- * clocks change in between (RFC 5545, sections 3.3.6 and 3.8.5.3).
+ * Add a DURATION. Days follow the calendar and hours are exact, which differs when the
+ * clocks change in between (RFC 5545, section 3.3.6).
+ */
+export function addDuration(start: any, duration: any): any {
+	const end = start.clone();
+	const sign = duration.isNegative ? -1 : 1;
+	end.adjust(sign * (duration.weeks * 7 + duration.days), 0, 0, 0);
+	const seconds = duration.hours * 3600 + duration.minutes * 60 + duration.seconds;
+	if (end.isDate || !seconds) return end;
+	return utcTime(new Date(+instantOf(end) + sign * seconds * 1000));
+}
+
+/**
+ * The end of a date that begins at `start`. With DTEND, every date of a series has the
+ * exact duration of the first one (RFC 5545, section 3.8.5.3).
  */
 export function endFor(vevent: any, start: any): any {
 	const first = vevent.getFirstPropertyValue('dtstart');
@@ -36,16 +46,10 @@ export function endFor(vevent: any, start: any): any {
 		end.adjust(Math.round(length / DAY), 0, 0, 0);
 		return end;
 	}
+	if (duration) return addDuration(start, duration);
 	const end = start.clone();
-	if (!duration) {
-		if (end.isDate) end.adjust(1, 0, 0, 0);
-		return end;
-	}
-	const sign = duration.isNegative ? -1 : 1;
-	end.adjust(sign * (duration.weeks * 7 + duration.days), 0, 0, 0);
-	const seconds = duration.hours * 3600 + duration.minutes * 60 + duration.seconds;
-	if (end.isDate || !seconds) return end;
-	return utcTime(new Date(+instantOf(end) + sign * seconds * 1000));
+	if (end.isDate) end.adjust(1, 0, 0, 0);
+	return end;
 }
 
 /* ─────────────── reading the properties of one VEVENT ─────────────── */

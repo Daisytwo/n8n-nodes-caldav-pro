@@ -4,12 +4,14 @@ import { ICAL } from '../vendor';
 import {
 	absoluteUrl,
 	bumpRevision,
+	dateLike,
 	davRequest,
 	etagValue,
 	extractResponses,
 	formatEventTime,
 	getFirstPropstat,
 	ifMatchHeader,
+	isCutOff,
 	isInCalendar,
 	openCalendar,
 	parseWrittenDate,
@@ -19,6 +21,7 @@ import {
 	timeInZone,
 	utcTime,
 	wallClockInZone,
+	wallClockToInstant,
 	workflowDate,
 } from '../GenericFunctions';
 import { sameContent } from '../helpers/calendarObject';
@@ -74,7 +77,11 @@ async function listTasks(
 		} catch {
 			// One unreadable task must not hide all the others.
 			skipped++;
-			ctx.logger?.warn?.('Skipping invalid task: ' + resourceName(url));
+			ctx.logger?.warn?.(
+				(isCutOff(row)
+					? 'The server returned only part of the tasks: '
+					: 'Skipping invalid task: ') + resourceName(url),
+			);
 		}
 	}
 	if (skipped && !list.length) throw new Error('None of the tasks could be read');
@@ -86,9 +93,25 @@ async function listTasks(
 	});
 }
 
+/** Whether two times of a task are the same moment. */
+const sameMoment = (a: any, b: any, zone: string) =>
+	!!a && !!b && instantIn(a, zone) === instantIn(b, zone);
+
+/** Alarms for the very moment a task is due. An iPhone stores that moment as a fixed time. */
+function alarmsWhenDue(task: Component, due: any, zone: string): Component[] {
+	return task.getAllSubcomponents('valarm').filter((alarm) => {
+		const trigger = alarm.getFirstPropertyValue('trigger');
+		return trigger instanceof ICAL.Time && sameMoment(trigger, due, zone);
+	});
+}
+
 /**
  * Set the due date. RFC 5545 ties it to the start: both are dates or both have
- * a time, both name a zone or neither, and it must not lie before the start.
+ * a time, both name a zone or neither, and it has to be later. For a whole day, all
+ * apps let a task be due on the day it starts.
+ *
+ * Apple, Synology and Thunderbird store a reminder as a task that starts at the moment
+ * it is due. That is one date in two places, so the start moves along.
  */
 function setDue(task: Component, stored: Component | undefined, value: string, zone: string) {
 	const written = parseWrittenDate(value);
@@ -96,28 +119,52 @@ function setDue(task: Component, stored: Component | undefined, value: string, z
 		throw new Error(
 			`Invalid due date: ${value}. Expected something like "2027-03-25" or "2027-03-25T14:00:00+01:00".`,
 		);
-	const due = workflowDate(value, zone);
 	const start = stored?.getFirstPropertyValue('dtstart') as any;
-	let at = +due;
-	let time: any;
-	if (start ? start.isDate : !written.hasTime) {
-		// The date field in the editor always adds a time, which is midnight for a whole day.
-		const day = [written, wallClockInZone(due, zone)].find(
-			({ hour, minute, second }) => !hour && !minute && !second,
-		);
-		if (!day)
-			throw new Error('This task starts on a whole day, so Due must be a date without a time');
-		time = ICAL.Time.fromData({ year: day.year, month: day.month, day: day.day, isDate: true });
-		at = instantIn(time, zone);
-	} else {
-		const own = task.getFirstProperty('dtstart');
-		const floating =
-			!own?.getParameter('tzid') &&
-			(own?.getFirstValue() as any)?.zone === ICAL.Timezone.localTimezone;
-		time = floating ? timeInZone(due, start.zone) : utcTime(due);
+	const before = stored?.getFirstPropertyValue('due') as any;
+	const reminder = sameMoment(start, before, zone);
+	/** A day at the time at which the task has been due so far. */
+	const sameTimeOn = ({ year, month, day }: { year: number; month: number; day: number }) => {
+		const clock = wallClockInZone(new Date(instantIn(before, zone)), zone);
+		return wallClockToInstant({ ...clock, year, month, day }, zone);
+	};
+	let due = workflowDate(value, zone);
+	// The date field in the editor always adds a time, which is midnight for a whole day.
+	const day = [written, wallClockInZone(due, zone)].find(
+		({ hour, minute, second }) => !hour && !minute && !second,
+	);
+	const wholeDay = start
+		? start.isDate && (!!day || !reminder)
+		: !written.hasTime || (before?.isDate && !!day);
+	if (wholeDay && !day)
+		throw new Error('This task starts on a whole day, so Due must be a date without a time');
+	if (!wholeDay && !written.hasTime && before) due = sameTimeOn(written);
+
+	const own = task.getFirstProperty('dtstart');
+	const floating =
+		!!start &&
+		!start.isDate &&
+		!own?.getParameter('tzid') &&
+		(own?.getFirstValue() as any)?.zone === ICAL.Timezone.localTimezone;
+	const timeOf = (target: any) => {
+		const time = timeInZone(due, target);
 		if (floating) time.zone = ICAL.Timezone.localTimezone;
+		return time;
+	};
+	const time = wholeDay
+		? ICAL.Time.fromData({ year: day!.year, month: day!.month, day: day!.day, isDate: true })
+		: timeOf(floating ? start.zone : ICAL.Timezone.utcTimezone);
+	if (reminder) {
+		const begin = wholeDay || start.isDate ? time.clone() : timeOf(start.zone);
+		const property = dateLike('dtstart', own, begin, task);
+		task.removeAllProperties('dtstart');
+		task.addProperty(property);
+	} else if (start) {
+		const wait = (wholeDay ? instantIn(time, zone) : +due) - instantIn(start, zone);
+		if (wait < 0) throw new Error('Due is before the start of this task');
+		if (!wait && !wholeDay) throw new Error('Due must be later than the start of this task');
 	}
-	if (start && at < instantIn(start, zone)) throw new Error('Due is before the start of this task');
+	for (const alarm of alarmsWhenDue(task, before, zone))
+		alarm.updatePropertyWithValue('trigger', utcTime(wholeDay ? sameTimeOn(day!) : due));
 	// A task has either a due date or a duration.
 	for (const name of ['due', 'duration']) task.removeAllProperties(name);
 	const property = new ICAL.Property('due', task);
@@ -125,12 +172,17 @@ function setDue(task: Component, stored: Component | undefined, value: string, z
 	task.addProperty(property);
 }
 
-function removeDue(task: Component) {
-	for (const name of ['due', 'duration']) task.removeAllProperties(name);
+function removeDue(task: Component, stored: Component | undefined, zone: string) {
+	const due = stored?.getFirstPropertyValue('due');
 	// "15 minutes before it is due" has no meaning any more.
-	for (const alarm of task.getAllSubcomponents('valarm'))
-		if (String(alarm.getFirstProperty('trigger')?.getParameter('related')).toUpperCase() === 'END')
-			task.removeSubcomponent(alarm);
+	const alarms = task
+		.getAllSubcomponents('valarm')
+		.filter((alarm) =>
+			/^end$/i.test(String(alarm.getFirstProperty('trigger')?.getParameter('related'))),
+		);
+	for (const alarm of [...alarms, ...alarmsWhenDue(task, due, zone)])
+		task.removeSubcomponent(alarm);
+	for (const name of ['due', 'duration']) task.removeAllProperties(name);
 }
 
 function editTask(
@@ -157,7 +209,7 @@ function editTask(
 	if (text('due') && extra.removeDue === true)
 		throw new Error('Choose either Due or Remove Due Date');
 	if (text('due')) setDue(task, stored, text('due'), ctx.getTimezone());
-	if (extra.removeDue === true) removeDue(task);
+	if (extra.removeDue === true) removeDue(task, stored, ctx.getTimezone());
 }
 
 function newTask(uid: string): Component {

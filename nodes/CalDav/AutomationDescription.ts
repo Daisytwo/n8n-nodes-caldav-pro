@@ -103,7 +103,7 @@ export const automationFields: INodeProperties[] = [
 	}),
 	field(task('createTask', 'edit'), 'Due', 'due', 'dateTime', '', {
 		description:
-			'A date without a time, such as 2027-03-25, makes the task due on that whole day. On Update, leave empty to keep the date.',
+			'A date without a time, such as 2027-03-25, makes the task due on that whole day. On Update, leave empty to keep the date. If the stored task starts at a certain time, a date alone only changes the day. A start or an alarm at the moment the task is due moves along.',
 	}),
 	field(
 		task('createTask', 'edit'),
@@ -141,7 +141,7 @@ export const automationFields: INodeProperties[] = [
 					type: 'boolean',
 					default: false,
 					displayOptions: { show: { '/operation': ['edit'] } },
-					description: 'Whether to remove the due date from the task',
+					description: 'Whether to remove the due date and the alarms that depend on it',
 				},
 			],
 		},
@@ -257,7 +257,7 @@ export const automationFields: INodeProperties[] = [
 		required: true,
 		typeOptions: { rows: 6 },
 		description:
-			'The content of an .ics file with one or more events. Each event keeps its UID and becomes one output item. Tasks are ignored, and nobody is invited.',
+			'The content of an .ics file with one or more events. Each event keeps its UID and becomes one output item. Tasks are ignored, and the server is asked to invite nobody.',
 	}),
 	field(event('respond'), 'Attendee Email', 'attendeeEmail', 'string', '', {
 		required: true,

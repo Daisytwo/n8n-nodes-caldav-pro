@@ -651,7 +651,7 @@ describe('Move without server support', () => {
 	it('explains when neither the source nor the copy can be deleted', async () => {
 		await expect(
 			run({ params: moveParams, storedEvent: single, deleteFails: [WORK, HOME] }),
-		).rejects.toThrow(/Target copy exists.*source still exists.*Manual cleanup/is);
+		).rejects.toThrow(/refused to remove.*HTTP 403.*may now exist twice/);
 	});
 });
 

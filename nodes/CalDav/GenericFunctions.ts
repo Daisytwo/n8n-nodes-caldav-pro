@@ -12,6 +12,7 @@ import {
 	getFirstPropstat,
 	extractResponses,
 	etagValue,
+	isCutOff,
 	xmlParser,
 } from './transport/request';
 import { expandCalendarObject } from './helpers/recurrence';
@@ -163,7 +164,10 @@ export function buildTimeRangeReport(timeMin: string, timeMax: string): string {
 }
 
 /** Why a calendar object is missing or incomplete in a result. */
-export type ObjectProblem = 'INVALID_CALENDAR_OBJECT' | 'RECURRENCE_LIMIT_REACHED';
+export type ObjectProblem =
+	| 'INVALID_CALENDAR_OBJECT'
+	| 'RECURRENCE_LIMIT_REACHED'
+	| 'RESULT_INCOMPLETE';
 
 /**
  * Parse a multistatus REPORT response into CalDavEvent records.
@@ -223,6 +227,14 @@ export function parseCalendarQueryResponse(
 			continue;
 		}
 		const url = absoluteUrl(r.href, calendarUrl || serverUrl, SERVER_HREF);
+		if (isCutOff(r)) {
+			if (strict && !onProblem)
+				throw new Error(
+					'The server returned only part of the events. Choose a shorter period to get all of them.',
+				);
+			onProblem?.(url, 'RESULT_INCOMPLETE');
+			continue;
+		}
 		if (!onProblem) {
 			read(r, url);
 			continue;

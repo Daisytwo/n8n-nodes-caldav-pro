@@ -92,17 +92,21 @@ async function readSync(
 		if (!next) return undefined;
 		const result = readRows(calendar, body);
 		rows.push(...result.rows);
-		if (!result.truncated || next === token) return { rows, token: next };
+		if (!result.truncated) return { rows, token: next };
+		// The server gets stuck in its own list. A plain one can still be complete.
+		if (next === token) return undefined;
 		token = next;
 	}
-	return { rows, token };
+	// The next poll goes on from here. The first one has to know everything, though,
+	// or existing events would look new later.
+	return since ? { rows, token } : undefined;
 }
 
-async function readEventRows(ctx: IPollFunctions, calendar: string): Promise<Row[]> {
+async function readEventRows(ctx: IPollFunctions, calendar: string) {
 	const { body } = await report(ctx, calendar, eventQuery(''));
 	if (XMLValidator.validate(body) !== true || !Object.hasOwn(xmlParser.parse(body), 'multistatus'))
 		throw new Error('Invalid ETag listing');
-	return readRows(calendar, body).rows;
+	return readRows(calendar, body);
 }
 
 interface Listing {
@@ -120,14 +124,18 @@ async function readListing(
 	if (!previous || previous.token) {
 		const sync = await readSync(ctx, calendar, previous?.token).catch((error) => {
 			// Do not lose the old snapshot on network errors.
-			if (!['400', '403', '405', '409', '500', '501', '507'].includes(httpStatus(error)))
-				throw error;
+			if (isTemporary(error)) throw error;
 			// A token can expire. Then everything has to be compared once.
 			return previous?.token ? readListing(ctx, calendar) : undefined;
 		});
 		if (sync) return { incremental: !!previous, ...sync };
 	}
-	return { rows: await readEventRows(ctx, calendar), incremental: false };
+	const { rows, truncated } = await readEventRows(ctx, calendar);
+	if (truncated)
+		throw new Error(
+			'The server listed only part of this calendar. The missing events would look deleted, so nothing was compared.',
+		);
+	return { rows, incremental: false };
 }
 
 /**
@@ -328,7 +336,7 @@ export async function sampleEvents(
 	calendar: string,
 	count: number,
 ): Promise<IDataObject[]> {
-	const members = (await readEventRows(ctx, calendar))
+	const members = (await readEventRows(ctx, calendar)).rows
 		.filter((row): row is Member => !!row.etag)
 		.slice(-count);
 	const { bodies } = await readBodies(ctx, calendar, members);

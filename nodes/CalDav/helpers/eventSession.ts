@@ -63,7 +63,7 @@ export class EventSession {
 	}
 
 	/** Create a file if `previous` is missing, or replace exactly the version that was read. */
-	async save(
+	async put(
 		url: string,
 		raw: string,
 		previous?: DavResponse,
@@ -75,17 +75,25 @@ export class EventSession {
 			: match
 				? { 'If-Match': match }
 				: {};
-		return davRequest
-			.call(this.ctx, 'PUT', url, raw, { ...CONTENT, ...condition, ...extra })
-			.catch((error) => {
-				if (httpStatus(error) === '412')
-					throw new Error(
-						previous
-							? 'Event was modified by someone else. Read it again before retrying.'
-							: 'The destination already exists. No event was overwritten.',
-					);
-				return rethrowWriteError.call(this.ctx, error, this.item, new URL('.', url).href);
-			});
+		return davRequest.call(this.ctx, 'PUT', url, raw, { ...CONTENT, ...condition, ...extra });
+	}
+
+	/** The same, with errors that say what to do about them. */
+	async save(
+		url: string,
+		raw: string,
+		previous?: DavResponse,
+		extra?: Record<string, string>,
+	): Promise<DavResponse> {
+		return this.put(url, raw, previous, extra).catch((error) => {
+			if (httpStatus(error) === '412')
+				throw new Error(
+					previous
+						? 'Event was modified by someone else. Read it again before retrying.'
+						: 'The destination already exists. No event was overwritten.',
+				);
+			return rethrowWriteError.call(this.ctx, error, this.item, new URL('.', url).href);
+		});
 	}
 
 	async remove(url: string, stored: DavResponse, extra: Record<string, string> = {}) {

@@ -74,13 +74,15 @@ export function buildPaddedReport(start: number, end: number): string {
 	);
 }
 
+const PROBLEMS: Record<ObjectProblem, string> = {
+	INVALID_CALENDAR_OBJECT: 'Skipping invalid calendar object',
+	RECURRENCE_LIMIT_REACHED: 'Too many dates in one series, later ones are missing',
+	RESULT_INCOMPLETE: 'The server returned only part of the events',
+};
+
 /** Log what is missing from a result by file name. The path can contain the account name. */
 export function logProblem(logger: Logger | undefined, url: string, code: ObjectProblem) {
-	logger?.warn?.(
-		(code === 'RECURRENCE_LIMIT_REACHED'
-			? 'Too many dates in one series, later ones are missing: '
-			: 'Skipping invalid calendar object: ') + resourceName(url),
-	);
+	logger?.warn?.(`${PROBLEMS[code]}: ${resourceName(url)}`);
 }
 
 export async function query(

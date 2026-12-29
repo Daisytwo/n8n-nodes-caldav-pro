@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { calDavServer, calendarFile, event, home, oneHour, vevent, work } from './server';
+import {
+	calDavServer,
+	calendarFile,
+	event,
+	home,
+	multistatus,
+	oneHour,
+	rowStatus,
+	vevent,
+	work,
+	type Answer,
+	type ServerOptions,
+} from './server';
 
 const source = work + 'a.ics';
 const meeting = event(
@@ -65,6 +77,50 @@ describe('moving an event', () => {
 		await expect(dav.run('move', target)).rejects.toThrow('nothing has changed');
 		expect(dav.urls()).toEqual([source]);
 	});
+	/** A server that stores the copy without naming its version, and keeps the original. */
+	const unnamedCopy = (tag: string | undefined, meanwhile = (copy: string) => copy) => {
+		const copy = home + 'meeting.ics';
+		const answer: ServerOptions['answer'] = ({ method, url, body }, files) => {
+			const headers: Record<string, string> = tag ? { etag: tag } : {};
+			if (method === 'MOVE') return { statusCode: 405 };
+			if (method === 'PUT') {
+				files.set(copy, { body, etag: '"copy"' });
+				return { statusCode: 201, headers };
+			}
+			if (method === 'DELETE' && url === source) {
+				const etag = meanwhile(meeting) === meeting ? '"copy"' : '"edited"';
+				files.set(copy, { body: meanwhile(meeting), etag });
+				return { statusCode: 412 };
+			}
+			return undefined;
+		};
+		return calDavServer({ files: { [source]: meeting }, answer });
+	};
+	it.each([undefined, 'W/"copy"'])(
+		'takes back a copy that the server stored as %s if nobody has changed it',
+		async (tag) => {
+			const dav = unnamedCopy(tag);
+			await expect(dav.run('move', target)).rejects.toThrow('nothing has changed');
+			expect(dav.changes().at(-1)).toMatchObject({
+				method: 'DELETE',
+				url: home + 'meeting.ics',
+				headers: { 'If-Match': '"copy"' },
+			});
+			expect(dav.urls()).toEqual([source]);
+		},
+	);
+	it.each([undefined, 'W/"copy"'])(
+		'never deletes what somebody has written into a copy stored as %s',
+		async (tag) => {
+			const edited = meeting.replace('END:VEVENT', 'SUMMARY:Edited\r\nEND:VEVENT');
+			const dav = unnamedCopy(tag, () => edited);
+			await expect(dav.run('move', { ...target, requireEtag: true })).rejects.toThrow(
+				`(HTTP 412). The copy could not be deleted safely, so the event may now exist twice: at ${source} and at ${home}meeting.ics.`,
+			);
+			expect(dav.read(source)).toBe(meeting);
+			expect(dav.read(home + 'meeting.ics')).toBe(edited);
+		},
+	);
 	it.each([500, 504])('names both places if a deletion ends with %i', async (statusCode) => {
 		const dav = calDavServer({
 			files: { [source]: meeting },
@@ -112,6 +168,47 @@ describe('moving an event', () => {
 		expect(dav.urls()).toEqual([home + 'meeting.ics']);
 		expect(dav.read(home + 'meeting.ics')).toBe(meeting);
 	});
+	describe('on a server that answers with 207', () => {
+		const answers = (method: string, status: string): ServerOptions['answer'] => {
+			const body = status && multistatus(rowStatus('/cal/work/a.ics', status));
+			return (request): Answer | undefined => {
+				if (request.method === method) return { statusCode: 207, body };
+				return request.method === 'MOVE' ? { statusCode: 405 } : undefined;
+			};
+		};
+		it.each([
+			['MOVE', '423 Locked', { httpCode: '423' }],
+			['PUT', '423 Locked', { httpCode: '423' }],
+			['MOVE', '', { message: expect.stringContaining('did not say whether MOVE worked') }],
+			['PUT', '', { message: expect.stringContaining('did not say whether PUT worked') }],
+		])('changes nothing after %s with "%s"', async (method, status, error) => {
+			const dav = calDavServer({ files: { [source]: meeting }, answer: answers(method, status) });
+			await expect(dav.run('move', target)).rejects.toMatchObject(error);
+			expect(dav.urls()).toEqual([source]);
+			expect(dav.changes().filter((request) => request.method === 'DELETE')).toEqual([]);
+		});
+		it('copies if the body says that moving is forbidden', async () => {
+			const answer = answers('MOVE', '403 Forbidden');
+			const dav = calDavServer({ files: { [source]: meeting }, answer });
+			expect((await dav.run('move', target))[0].moved).toBe(true);
+			expect(dav.urls()).toEqual([home + 'meeting.ics']);
+		});
+		it('takes the copy back if the body says that the original stays', async () => {
+			const refuse = answers('DELETE', '423 Locked')!;
+			const dav = calDavServer({
+				files: { [source]: meeting },
+				answer: (request, files) => (request.url === source ? refuse(request, files) : undefined),
+			});
+			await expect(dav.run('move', target)).rejects.toThrow('(HTTP 423)');
+			expect(dav.urls()).toEqual([source]);
+		});
+		it('accepts a confirmation', async () => {
+			const answer = answers('MOVE', '201 Created');
+			const dav = calDavServer({ files: { [source]: meeting }, answer });
+			expect((await dav.run('move', target))[0].moved).toBe(true);
+			expect(dav.changes()).toHaveLength(1);
+		});
+	});
 	it('passes other errors on instead of copying', async () => {
 		const dav = calDavServer({ files: { [source]: meeting }, answer: moveFails(503) });
 		await expect(dav.run('move', target)).rejects.toMatchObject({ httpCode: '503' });
@@ -150,6 +247,21 @@ describe('one date of a series', () => {
 		expect(copy).toMatchObject({ summary: 'Team', start: second });
 		expect(copy.rrule).toBeUndefined();
 	});
+	it.each([403, 412, 423])(
+		'leaves no copy behind if the series cannot be changed (%i)',
+		async (statusCode) => {
+			const dav = calDavServer({
+				files: { [source]: series },
+				answer: ({ method, url }) =>
+					method === 'PUT' && url === source ? { statusCode } : undefined,
+			});
+			await expect(dav.run('move', { ...target, recurrenceId: second })).rejects.toThrow(
+				`(HTTP ${statusCode}). The copy was deleted again, so nothing has changed.`,
+			);
+			expect(dav.urls()).toEqual([source]);
+			expect(dav.read(source)).toBe(series);
+		},
+	);
 	it('takes its own changes along when duplicated', async () => {
 		const changed = calendarFile(
 			vevent('series', ...oneHour, 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:Team'),

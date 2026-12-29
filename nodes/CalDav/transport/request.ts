@@ -155,6 +155,20 @@ function connectionError(ctx: RequestCtx, error: unknown): NodeApiError {
 }
 
 /**
+ * What became of a write. With 207, the server answers in the body, and that can be a
+ * failure (RFC 4918, section 9.9.4). Undefined if it does not say.
+ */
+function writeStatus({ statusCode, body }: DavResponse): number | undefined {
+	if (statusCode !== 207) return statusCode;
+	if (XMLValidator.validate(body) !== true) return undefined;
+	const codes = extractResponses(body)
+		.flatMap(({ status, propstat }) => [status, ...[propstat].flat().map((part) => part?.status)])
+		.map((line) => Number(/ (\d{3})\b/.exec(String(line))?.[1]))
+		.filter(Boolean);
+	return codes.find((code) => code >= 300) ?? codes[0];
+}
+
+/**
  * Low-level authenticated CalDAV request. Uses httpRequestWithAuthentication
  * so that the credential's authenticate() hook injects Basic auth.
  */
@@ -187,12 +201,19 @@ export async function davRequest(
 	} catch (error) {
 		throw connectionError(this, error);
 	}
-	if (response.statusCode < 200 || response.statusCode >= 300) {
-		const msg = `CalDAV ${method} ${url} failed: ${response.statusCode}`;
+	const status = ['PUT', 'DELETE', 'MOVE'].includes(method)
+		? writeStatus(response)
+		: response.statusCode;
+	if (status === undefined)
+		throw new Error(
+			`The server did not say whether ${method} worked for ${url}. Check the calendar before you try again.`,
+		);
+	if (status < 200 || status >= 300) {
+		const msg = `CalDAV ${method} ${url} failed: ${status}`;
 		throw new NodeApiError(
 			this.getNode(),
 			{ message: msg, description: response.body } as unknown as JsonObject,
-			{ httpCode: String(response.statusCode) },
+			{ httpCode: String(status) },
 		);
 	}
 	return response;
@@ -212,6 +233,11 @@ export function extractResponses(xml: string, strict = false): any[] {
 	const responses = root.response;
 	if (responses == null) return [];
 	return Array.isArray(responses) ? responses : [responses];
+}
+
+/** Whether a row stands for results that the server has left out (RFC 6578, section 3.6). */
+export function isCutOff(row: any): boolean {
+	return / 507\b/.test(String(row.status?.['#text'] ?? row.status));
 }
 
 export function getFirstPropstat(resp: any): any {

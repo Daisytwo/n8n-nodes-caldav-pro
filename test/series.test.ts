@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { expandCalendarObject, parseICalEvent } from '../nodes/CalDav/GenericFunctions';
-import { calDavServer, calendarFile, event, in2027, oneHour, vevent, work } from './server';
+import { calDavServer, calendarFile, event, home, in2027, oneHour, vevent, work } from './server';
 import { HOST_ZONES, withTZ } from './helpers';
 
 const file = work + 'a.ics';
@@ -79,6 +79,110 @@ describe('additional dates', () => {
 		expect(summer2027(event('s', ...wednesdays, ...lines))).toEqual(
 			at10('06-02', '06-03', '06-10'),
 		);
+	});
+});
+
+it('changes and cancels an additional date that is given in another zone', async () => {
+	// 5:00 in New York is 11:00 in Berlin.
+	const rdate = 'RDATE;TZID=America/New_York:20270610T050000';
+	const dav = calDavServer({ files: { [file]: event('s', ...wednesdays, rdate) } });
+	const day = { timeMin: '2027-06-10', timeMax: '2027-06-11', returnAll: true };
+	const [found] = await dav.run('getAll', day);
+	expect(found.startLocal).toBe('2027-06-10T11:00:00+02:00');
+	const date = { eventUrl: file, recurrenceId: found.recurrenceId };
+	await dav.run('update', { ...date, summary: 'Workshop' });
+	const { startLocal, endLocal } = found;
+	expect(await dav.run('getAll', day)).toMatchObject([
+		{ summary: 'Workshop', startLocal, endLocal },
+	]);
+	await dav.run('delete', date);
+	expect(await dav.run('getAll', day)).toEqual([]);
+});
+
+describe('an additional date with a length of its own', () => {
+	const first = ['DTSTART;TZID=Europe/Berlin:20270501T110000', 'SUMMARY:Team'];
+	const end = 'DTEND;TZID=Europe/Berlin:20270501T120000';
+	const day = { timeMin: '2027-05-08', timeMax: '2027-05-09', returnAll: true };
+	const check = { resource: 'availability', timeMin: '2027-05-08T12:30:00' };
+	const forms = [
+		'RDATE;VALUE=PERIOD:20270508T090000Z/20270508T120000Z',
+		'RDATE;VALUE=PERIOD:20270508T090000Z/PT3H',
+		'RDATE;VALUE=PERIOD;TZID=America/New_York:20270508T050000/20270508T080000',
+		'RDATE;VALUE=PERIOD:20270508T110000/PT3H',
+		'RDATE:20270605T090000Z\r\nRDATE;VALUE=PERIOD:20270507T090000Z/PT1H,20270508T090000Z/PT3H',
+	];
+	it.each(forms)('takes as long as it says: %s', async (rdate) => {
+		const dav = calDavServer({ files: { [file]: event('s', ...first, end, rdate) } });
+		expect(await dav.run('getAll', day)).toMatchObject([
+			{ startLocal: '2027-05-08T11:00:00+02:00', endLocal: '2027-05-08T14:00:00+02:00' },
+		]);
+		for (const [timeMax, available] of [
+			['2027-05-08T13:00:00', false],
+			['2027-05-08T15:00:00', false],
+		])
+			expect((await dav.run('check', { ...check, timeMax }))[0].available).toBe(available);
+		const later = { timeMin: '2027-05-08T14:00:00', timeMax: '2027-05-08T15:00:00' };
+		expect((await dav.run('check', { ...check, ...later }))[0].available).toBe(true);
+	});
+	it.each([[end], ['DURATION:PT1H'], []])(
+		'keeps its length if only its title changes, next to %s',
+		async (...length) => {
+			for (const rdate of forms) {
+				const dav = calDavServer({ files: { [file]: event('s', ...first, ...length, rdate) } });
+				await dav.run('update', {
+					eventUrl: file,
+					recurrenceId: '2027-05-08T09:00:00Z',
+					summary: 'Workshop',
+				});
+				expect(await dav.run('getAll', day)).toMatchObject([
+					{ summary: 'Workshop', endLocal: '2027-05-08T14:00:00+02:00' },
+				]);
+				// One date has either an end or a duration.
+				const [, changed] = dav.read(file)!.split('BEGIN:VEVENT').slice(1);
+				expect(changed).not.toContain('DURATION');
+			}
+		},
+	);
+	it('is found days after it began', async () => {
+		const rule = 'RRULE:FREQ=WEEKLY;COUNT=2';
+		const rdate = 'RDATE;VALUE=PERIOD:20270520T090000Z/P5D';
+		const dav = calDavServer({ files: { [file]: event('s', ...first, end, rule, rdate) } });
+		const range = { timeMin: '2027-05-24T10:00:00Z', timeMax: '2027-05-24T11:00:00Z' };
+		expect((await dav.run('check', { ...check, ...range }))[0].conflicts).toMatchObject([
+			{ startLocal: '2027-05-20T11:00:00+02:00', endLocal: '2027-05-25T11:00:00+02:00' },
+		]);
+	});
+	it('counts days by the calendar and hours exactly', () => {
+		const ends = (length: string) =>
+			expandCalendarObject(
+				event(
+					's',
+					...first,
+					end,
+					`RDATE;VALUE=PERIOD;TZID=Europe/Berlin:20271030T200000/${length}`,
+				),
+				'',
+				'',
+				new Date('2027-10-30'),
+				new Date('2027-11-01'),
+				'UTC',
+				true,
+			).map(({ endLocal }) => endLocal);
+		expect(ends('P1D')).toEqual(['2027-10-31T20:00:00+01:00']);
+		expect(ends('PT24H')).toEqual(['2027-10-31T19:00:00+01:00']);
+	});
+	it('takes its length along when it moves', async () => {
+		const dav = calDavServer({ files: { [file]: event('s', ...first, end, forms[1]) } });
+		const [{ newUrl }] = await dav.run('move', {
+			eventUrl: file,
+			recurrenceId: '2027-05-08T09:00:00Z',
+			targetCalendar: home,
+		});
+		expect((await dav.run('get', { calendar: home, eventUrl: newUrl }))[0]).toMatchObject({
+			start: '2027-05-08T09:00:00.000Z',
+			end: '2027-05-08T12:00:00.000Z',
+		});
+		expect(await dav.run('getAll', day)).toEqual([]);
 	});
 });
 
