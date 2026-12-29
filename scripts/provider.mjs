@@ -29,9 +29,10 @@ const request = async (_name, { method, url, body, headers }) => {
 const calendars = [];
 const state = {};
 const history = {};
+let typeVersion = 1;
 const ctx = {
 	getWorkflowStaticData: () => history,
-	getNode: () => ({ name: 'Test', type: 'calDav', typeVersion: 1, id: 'a' }),
+	getNode: () => ({ name: 'Test', type: 'calDav', typeVersion, id: 'a' }),
 	getCredentials: async () => credentials,
 	getInputData: () => [{ json: {} }],
 	getTimezone: () => 'Europe/Berlin',
@@ -308,8 +309,124 @@ try {
 	assert.deepEqual([renamed.uid, renamed.summary], [shared, 'Exact']);
 	assert.equal((await run('delete', { uid: shared }))[0].deleted, true);
 	await assert.rejects(run('delete', { uid: shared }), /not found/);
-	assert.equal((await run('get', { uid: 'a-' + shared + '-old' }))[0].summary, 'a-' + shared + '-old');
+	assert.equal(
+		(await run('get', { uid: 'a-' + shared + '-old' }))[0].summary,
+		'a-' + shared + '-old',
+	);
 	console.log('Exact UID lookup behind a near match OK');
+
+	// Everything that version 3 of the node adds or changes.
+	typeVersion = 3;
+	const content = (uid, ...lines) =>
+		['BEGIN:VEVENT', 'UID:' + uid, 'DTSTAMP:20260915T100000Z', ...lines, 'END:VEVENT'].join('\r\n');
+	const file = (...events) =>
+		['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN', 'METHOD:PUBLISH', ...events]
+			.concat('END:VCALENDAR', '')
+			.join('\r\n');
+	const [answered, floating, ending] = [randomUUID(), randomUUID(), randomUUID()];
+	const june = { timeMin: '2027-06-01', timeMax: '2027-07-01', returnAll: true };
+	const listed = async (calendar, id) =>
+		(await run('getAll', { ...june, calendar })).filter(({ uid }) => uid === id);
+	const added = await run('import', {
+		ics: file(
+			content(
+				answered,
+				'DTSTART:20270601T080000Z',
+				'DTEND:20270601T090000Z',
+				'SUMMARY:Answered',
+				'ORGANIZER:mailto:boss@example.test',
+				'ATTENDEE;PARTSTAT=ACCEPTED;CN=Anna:mailto:anna@example.test',
+				'X-TEST:kept',
+			),
+			content(floating, 'DTSTART:20270602T100000', 'DTEND:20270602T110000', 'SUMMARY:Local'),
+			// No VTIMEZONE and a last date in UTC, as many programs write it.
+			content(
+				ending,
+				'DTSTART;TZID=Europe/Berlin:20270603T100000',
+				'DTEND;TZID=Europe/Berlin:20270603T110000',
+				'RRULE:FREQ=WEEKLY;UNTIL=20270617T080000Z',
+				'SUMMARY:Ending',
+			),
+		),
+	});
+	assert.deepEqual(
+		added.map(({ uid }) => uid),
+		[answered, floating, ending],
+	);
+	assert.equal((await listed(calendars[0], floating))[0].startLocal, '2027-06-02T10:00:00+02:00');
+	const weeks = await listed(calendars[0], ending);
+	assert.deepEqual(
+		weeks.map(({ startLocal }) => startLocal.slice(0, 10)),
+		['2027-06-03', '2027-06-10', '2027-06-17'],
+	);
+	await run('delete', { eventUrl: added[2].url, recurrenceId: weeks[1].recurrenceId });
+	assert.equal((await listed(calendars[0], ending)).length, 2);
+	console.log('Import of several events, last date of a series and local times OK');
+
+	await poll();
+	const [same] = await run('update', { eventUrl: added[0].url, summary: 'Answered' });
+	assert.deepEqual([same.unchanged, await poll()], [true, null]);
+	await assert.rejects(
+		run('delete', { calendar: calendars[1], eventUrl: added[0].url }),
+		/different calendar/,
+	);
+	const [away] = await run('move', { eventUrl: added[0].url, targetCalendar: calendars[1] });
+	assert.deepEqual(
+		(await poll())[0].map(({ json }) => [json.change, json.uid]),
+		[['deleted', answered]],
+	);
+	const there = { calendar: calendars[1], eventUrl: away.newUrl };
+	assert.match((await run('export', there))[0].ics, /X-TEST:kept/);
+	const [person] = (await run('get', there))[0].attendeeDetails;
+	assert.deepEqual([person.name, person.response], ['Anna', 'ACCEPTED']);
+	await assert.rejects(
+		run('move', { ...there, eventUrl: added[1].url, targetCalendar: calendars[0] }),
+		/different calendar/,
+	);
+	console.log('Unchanged update, calendar check and move with all properties OK');
+
+	const [fair] = await run('create', {
+		summary: 'Fair',
+		start: '2027-06-20',
+		end: '2027-06-20',
+		returnFullEvent: true,
+		additionalFields: {
+			allDay: true,
+			categories: 'Work, Customer',
+			status: 'TENTATIVE',
+			transparency: 'TRANSPARENT',
+			reminders: { reminder: [{ minutesBefore: -540, action: 'DISPLAY' }] },
+		},
+	});
+	assert.deepEqual(
+		[fair.categories, fair.status, fair.transparency, fair.reminders[0].minutesBefore],
+		[['Work', 'Customer'], 'TENTATIVE', 'TRANSPARENT', -540],
+	);
+	const [cleared] = await run('update', {
+		eventUrl: fair.url,
+		returnFullEvent: true,
+		additionalFields: { reminders: {}, categories: '' },
+	});
+	assert.deepEqual([cleared.reminders, cleared.categories], [undefined, undefined]);
+	console.log('Categories, status, free time and reminders after the start OK');
+
+	const chore = { resource: 'task', taskTitle: 'Bill', due: '2027-06-10' };
+	const [bill] = await run('createTask', {
+		...chore,
+		taskFields: { description: 'Number 7', priority: 1 },
+	});
+	const open = await run('list', { ...chore, taskStatus: 'open' });
+	const found = open.find(({ uid }) => uid === bill.uid);
+	assert.deepEqual([found.description, found.priority, found.due], ['Number 7', 1, '2027-06-10']);
+	const [undated] = await run('edit', {
+		resource: 'task',
+		taskUrl: bill.url,
+		taskFields: { removeDue: true },
+	});
+	assert.equal(undated.due, undefined);
+	await run('complete', { resource: 'task', taskUrl: bill.url });
+	assert.ok(!(await run('list', { ...chore, taskStatus: 'open' })).some((t) => t.uid === bill.uid));
+	console.log('Task description, priority, status filter and removed due date OK');
 } finally {
 	for (const url of calendars)
 		assert.ok((await request('', { method: 'DELETE', url })).statusCode < 300);

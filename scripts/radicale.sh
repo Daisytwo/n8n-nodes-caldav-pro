@@ -10,4 +10,4 @@ for n in {1..30}; do
  sleep 0.3
 done
 kill -0 "$server"
-node scripts/provider.mjs
+node "${1:-scripts/provider.mjs}"
