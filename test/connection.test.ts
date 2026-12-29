@@ -68,6 +68,57 @@ describe('a server that does not answer', () => {
 	it('keeps the message for everything else', async () => {
 		await expect(connect('ECONNREFUSED')).rejects.toThrow(/connection|refused|failed/i);
 	});
+	/** Finds the calendars of an account while requests to some paths fail with a code or status. */
+	const discover = (fails: (path: string) => string | number | undefined) => {
+		const dav = calDavServer({
+			answer: ({ url }) => {
+				const code = fails(new URL(url).pathname);
+				if (typeof code === 'string') throw Object.assign(new Error('No answer'), { code });
+				return code ? { statusCode: code } : undefined;
+			},
+		});
+		return { dav, calendars: dav.run('getAll', { resource: 'calendar' }) };
+	};
+	it('is not asked again on every path where calendars could be', async () => {
+		const { dav, calendars } = discover(() => 'ECONNABORTED');
+		await expect(calendars).rejects.toThrow('CalDAV connection failed (ECONNABORTED).');
+		expect(dav.requests.map(({ url }) => new URL(url).pathname)).toEqual([
+			'/.well-known/caldav',
+			'/',
+		]);
+		// The first path is only a hint, so it must not use up the time of the second one.
+		expect(dav.requests.map(({ timeout }: any) => timeout)).toEqual([20000, undefined]);
+	});
+	it.each(['ETIMEDOUT', 'ECONNREFUSED'])(
+		'is found if only its redirect leads nowhere (%s)',
+		async (code) => {
+			const { calendars } = discover((path) => (path.includes('well-known') ? code : undefined));
+			expect((await calendars).map(({ displayName }) => displayName)).toEqual(['Work', 'Home']);
+		},
+	);
+	it.each([404, 'ECONNRESET'])('is asked on the next path after %s', async (failure) => {
+		const { dav, calendars } = discover((path) =>
+			['/.well-known/caldav', '/'].includes(path) ? failure : undefined,
+		);
+		expect(await calendars).toHaveLength(2);
+		expect(new URL(dav.requests[2].url).pathname).toBe('/principals/me/');
+	});
+	it('is explained to the next node or an AI Agent as well', async () => {
+		const dav = calDavServer({
+			answer: () => {
+				throw Object.assign(new Error('connect to 10.0.0.1 failed'), { code: 'ECONNABORTED' });
+			},
+		});
+		dav.context.continueOnFail = () => true;
+		const [{ error }] = await dav.run('getAll', in2027);
+		expect(error).toMatch(/^CalDAV connection failed \(ECONNABORTED\)\. The server did not answer/);
+		// Other errors stay as they are, without what the server has written.
+		const refused = calDavServer({ answer: () => ({ statusCode: 500, body: '<p>Oops</p>' }) });
+		refused.context.continueOnFail = () => true;
+		expect(
+			(await refused.run('getAll', { ...in2027, calendarError: 'stop' }))[0].error,
+		).not.toMatch(/Oops|answer/);
+	});
 });
 
 it('says which input item failed', async () => {

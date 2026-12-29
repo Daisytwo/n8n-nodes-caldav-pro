@@ -18,6 +18,7 @@ import {
 	resolveDefaultCalendar,
 	etagValue,
 } from './GenericFunctions';
+import { messageWithAdvice } from './CalendarDiagnostics';
 import { MAIN } from './connection';
 import { readEvents, profile, present } from './transport/query';
 import { calendarOptions, requireResourceCredentials } from './helpers/credentials';
@@ -350,7 +351,8 @@ export class CalDav implements INodeType {
 			} catch (error) {
 				if (this.continueOnFail()) {
 					returnData.push({
-						json: { error: (error as Error).message },
+						// All that the next node or an AI Agent gets to see.
+						json: { error: messageWithAdvice(error) },
 						pairedItem: { item: i },
 					});
 					continue;

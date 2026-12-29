@@ -170,7 +170,8 @@ function writeStatus({ statusCode, body }: DavResponse): number | undefined {
 
 /**
  * Low-level authenticated CalDAV request. Uses httpRequestWithAuthentication
- * so that the credential's authenticate() hook injects Basic auth.
+ * so that the credential's authenticate() hook injects Basic auth. `longest` limits
+ * the wait for the answer in milliseconds.
  */
 export async function davRequest(
 	this: RequestCtx,
@@ -178,8 +179,9 @@ export async function davRequest(
 	url: string,
 	body?: string,
 	extraHeaders?: Record<string, string>,
+	longest = Infinity,
 ): Promise<DavResponse> {
-	const budget = pollBudget(this);
+	const limit = Math.min(pollBudget(this) ?? Infinity, longest);
 	const options: IHttpRequestOptions = {
 		method: method as IHttpRequestMethods,
 		url,
@@ -193,7 +195,7 @@ export async function davRequest(
 		ignoreHttpStatusErrors: true,
 		json: false,
 		// The credential sets the timeout for everything else.
-		...(budget === undefined ? {} : { timeout: Math.max(1000, budget) }),
+		...(limit === Infinity ? {} : { timeout: Math.max(1000, limit) }),
 	};
 	let response: DavResponse;
 	try {

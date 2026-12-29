@@ -46,13 +46,23 @@ export interface CalendarDiagnostic {
 	cause: string;
 }
 
+/** Whether a connection failed because nobody answered. */
+export const isTimeout = (code: string) => /^(ECONNABORTED|ETIMEDOUT)$/.test(code);
+
 /** What to change in the credential after a connection failed for this reason. */
 export function connectionAdvice(code: string): string | undefined {
-	if (/^(ECONNABORTED|ETIMEDOUT)$/.test(code))
+	if (isTimeout(code))
 		return 'The server did not answer in time. Check that it can be reached. If it only needs longer for a large calendar, raise Timeout in the CalDAV credential.';
 	if (/SELF_SIGNED|UNABLE_TO_/.test(code))
 		return 'The certificate of the server is not trusted. For your own server with a self-signed certificate, turn on "Ignore SSL Issues" in the CalDAV credential.';
 	return;
+}
+
+/** The message of an error, with this advice if it is the description. */
+export function messageWithAdvice(error: unknown): string {
+	const { message, description } = error as Error & { description?: string | null };
+	const advice = connectionAdvice(calendarDiagnostic(error).cause);
+	return advice && advice === description ? `${message} ${advice}` : message;
 }
 
 export function calendarDiagnostic(error: unknown): CalendarDiagnostic {

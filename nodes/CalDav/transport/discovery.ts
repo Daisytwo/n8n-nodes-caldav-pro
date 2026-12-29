@@ -1,5 +1,5 @@
 import type { IExecuteFunctions } from 'n8n-workflow';
-import { calendarDiagnostic } from '../CalendarDiagnostics';
+import { calendarDiagnostic, isTimeout } from '../CalendarDiagnostics';
 import type { CalDavCalendar, CalDavEvent } from '../types';
 import {
 	ABSOLUTE_URL,
@@ -75,15 +75,23 @@ async function loadAccount(
   <d:prop><c:calendar-home-set/><c:calendar-user-address-set/><d:displayname/></d:prop>
 </d:propfind>`;
 
-	const tryPrincipal = async (url: string): Promise<string | null> => {
+	/** Go on with the next path, unless the server keeps silent. It would do so there as well. */
+	const goOn = (probe: string, error: unknown) => {
+		const { cause } = calendarDiagnostic(error);
+		logger?.debug(`[CalDAV] ${probe} probe failed: ${cause}`);
+		if (isTimeout(cause)) throw error;
+	};
+
+	const tryPrincipal = async (url: string, longest?: number): Promise<string | null> => {
 		try {
-			const resp = await davRequest.call(this, 'PROPFIND', url, principalBody, { Depth: '0' });
+			const headers = { Depth: '0' };
+			const resp = await davRequest.call(this, 'PROPFIND', url, principalBody, headers, longest);
 			for (const r of extractResponses(resp.body)) {
 				const [principal] = hrefs(getFirstPropstat(r)?.prop?.['current-user-principal']);
 				if (principal) return absoluteUrl(principal.href, url, SERVER_HREF);
 			}
 		} catch (e) {
-			logger?.debug(`[CalDAV] principal probe failed: ${calendarDiagnostic(e).cause}`);
+			goOn('principal', e);
 		}
 		return null;
 	};
@@ -108,15 +116,16 @@ async function loadAccount(
 				};
 			}
 		} catch (e) {
-			logger?.debug(`[CalDAV] home probe failed: ${calendarDiagnostic(e).cause}`);
+			goOn('home', e);
 		}
 		return null;
 	};
 
 	// Step 1: RFC 6764 well-known path. Note: some servers (Infomaniak) 302-redirect
-	// to http:// which HTTP clients may refuse to follow — we just swallow the failure.
+	// to http:// which HTTP clients may refuse to follow, or which never answers. We
+	// just swallow the failure.
 	logger?.debug(`[CalDAV] discover step 1: well-known/caldav`);
-	let principalUrl = await tryPrincipal(`${base}/.well-known/caldav`);
+	let principalUrl = await tryPrincipal(`${base}/.well-known/caldav`, 20000).catch(() => null);
 
 	// Step 2: PROPFIND on server root — SabreDAV-based servers (Infomaniak) expose
 	// current-user-principal here. This is the most portable discovery path.
