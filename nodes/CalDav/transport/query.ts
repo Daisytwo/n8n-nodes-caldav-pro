@@ -1,13 +1,20 @@
-import { NodeOperationError, type IExecuteFunctions, type IDataObject } from 'n8n-workflow';
+import {
+	NodeOperationError,
+	type IExecuteFunctions,
+	type IDataObject,
+	type Logger,
+} from 'n8n-workflow';
 import {
 	absoluteUrl,
 	buildTimeRangeReport,
+	canonicalUrl,
 	davRequest,
 	discoverCalendars,
 	parseCalendarQueryResponse,
 	resourceName,
 	resolveDefaultCalendar,
 	type CalDavEvent,
+	type ObjectProblem,
 } from '../GenericFunctions';
 import { dayMs, readWindow } from '../helpers/window';
 
@@ -55,6 +62,29 @@ export function present(event: IDataObject, mode: string): IDataObject {
 	return rest;
 }
 
+/**
+ * Ask for everything in a window. Servers compare all-day events in UTC, so the
+ * query covers a day more on both sides, and the caller selects the events in the
+ * zone it needs.
+ */
+export function buildPaddedReport(start: number, end: number): string {
+	return buildTimeRangeReport(
+		new Date(start - dayMs).toISOString(),
+		new Date(end + dayMs).toISOString(),
+	);
+}
+
+const PROBLEMS: Record<ObjectProblem, string> = {
+	INVALID_CALENDAR_OBJECT: 'Skipping invalid calendar object',
+	RECURRENCE_LIMIT_REACHED: 'Too many dates in one series, later ones are missing',
+	RESULT_INCOMPLETE: 'The server returned only part of the events',
+};
+
+/** Log what is missing from a result by file name. The path can contain the account name. */
+export function logProblem(logger: Logger | undefined, url: string, code: ObjectProblem) {
+	logger?.warn?.(`${PROBLEMS[code]}: ${resourceName(url)}`);
+}
+
 export async function query(
 	ctx: IExecuteFunctions,
 	i: number,
@@ -65,7 +95,7 @@ export async function query(
 ) {
 	const param = (name: string, fallback: unknown) => ctx.getNodeParameter(name, i, fallback);
 	const zone = String((availability && param('slotTimezone', '')) || ctx.getTimezone());
-	const { rangeStart, rangeEnd, accept } = readWindow.call(ctx, i, operation);
+	const { rangeStart, rangeEnd, accept } = readWindow.call(ctx, i, operation, zone);
 	const before = availability ? integer(param('bufferBefore', 0), 'Buffer Before') : 0;
 	const after = availability ? integer(param('bufferAfter', 0), 'Buffer After') : 0;
 	const concurrency = integer(param('maxConcurrency', 4), 'Max Concurrent Requests', 1, 12);
@@ -80,67 +110,71 @@ export async function query(
 	const all = primary === '__ALL__';
 	const normalized = (url: string) =>
 		absoluteUrl(url.endsWith('/') ? url : url + '/', serverUrl, 'Calendar');
-	const targets = new Map<string, string>();
+	// The same calendar can be given in two spellings.
+	const targets = new Map<string, { url: string; name: string }>();
+	const addTarget = (value: string, name = '') => {
+		const url = normalized(value);
+		if (!targets.has(canonicalUrl(url))) targets.set(canonicalUrl(url), { url, name });
+	};
 	if (all) {
 		for (const c of await discoverCalendars.call(ctx, serverUrl, username))
-			targets.set(normalized(c.url), c.displayName);
+			addTarget(c.url, c.displayName);
 	} else {
 		for (const choice of [primary, ...selected]) {
 			if (!choice || choice === '__ALL__')
 				throw new Error('Choose individual additional calendars');
-			const url =
+			addTarget(
 				choice === '__DEFAULT__'
 					? await resolveDefaultCalendar.call(ctx, serverUrl, username)
-					: choice;
-			targets.set(normalized(url), '');
+					: choice,
+			);
 		}
 	}
 	if (!targets.size) throw new Error('No visible calendars to query');
 	// Include adjacent events whose buffers intersect the requested window.
 	const start = new Date(+rangeStart - after * 60000);
 	const end = new Date(+rangeEnd + before * 60000);
-	// The server compares all-day events in UTC. Ask for a day more on both sides and
-	// select them in the workflow zone below.
-	const body = buildTimeRangeReport(
-		new Date(+start - dayMs).toISOString(),
-		new Date(+end + dayMs).toISOString(),
-	);
-	const work = [...targets];
+	const body = buildPaddedReport(+start, +end);
+	const work = [...targets.values()];
 	const rows: Entry[][] = [];
 	const warnings: IDataObject[] = [];
 	let failures = 0;
 	let cursor = 0;
+	const read = async (index: number) => {
+		const { url, name } = work[index];
+		const response = await davRequest.call(ctx, 'REPORT', url, body, { Depth: '1' });
+		const events = parseCalendarQueryResponse(
+			response.body,
+			url,
+			serverUrl,
+			start,
+			end,
+			zone,
+			true,
+			availability || policy === 'stop'
+				? undefined
+				: (resource, code) => {
+						logProblem(ctx.logger, resource, code);
+						warnings.push({ calendar: name || url, url: resource, code });
+					},
+		);
+		rows[index] = events
+			.filter((e) => !accept || accept(e))
+			.map((e) => ({ ...e, calendarName: name || undefined, calendarUrl: url }));
+	};
+	const tolerant = policy !== 'stop' && (all || work.length > 1);
 	async function worker() {
 		while (cursor < work.length) {
 			const index = cursor++;
-			const [url, name] = work[index];
+			if (!tolerant) {
+				await read(index);
+				continue;
+			}
 			try {
-				const response = await davRequest.call(ctx, 'REPORT', url, body, { Depth: '1' });
-				const events = parseCalendarQueryResponse(
-					response.body,
-					url,
-					serverUrl,
-					start,
-					end,
-					zone,
-					true,
-					availability || policy === 'stop'
-						? undefined
-						: (resource) => {
-								ctx.logger?.warn?.('Skipping invalid calendar object: ' + resourceName(resource));
-								warnings.push({
-									calendar: name || url,
-									url: resource,
-									code: 'INVALID_CALENDAR_OBJECT',
-								});
-							},
-				);
-				rows[index] = events
-					.filter((e) => !accept || accept(e))
-					.map((e) => ({ ...e, calendarName: name || undefined, calendarUrl: url }));
-			} catch (error) {
-				if (policy === 'stop' || (!all && work.length === 1)) throw error;
+				await read(index);
+			} catch {
 				failures++;
+				const { url, name } = work[index];
 				warnings.push({ calendar: name || url, code: 'CALENDAR_READ_FAILED' });
 			}
 		}

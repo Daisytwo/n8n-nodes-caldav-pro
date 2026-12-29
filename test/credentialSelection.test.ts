@@ -58,7 +58,7 @@ describe('issue #4 credential selection metadata', () => {
 	it('leaves credential selection independent of resource in the editor', () => {
 		expect(new CalDav().description.credentials).toEqual([
 			{ name: 'calDavApi', required: false },
-			{ name: 'icsFeedApi', required: false },
+			{ name: 'icsFeedApi', required: false, testedBy: 'icsFeedApiTest' },
 		]);
 	});
 });

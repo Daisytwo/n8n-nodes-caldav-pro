@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CalDav } from '../nodes/CalDav/CalDav.node';
+import { expandIcsFeed } from '../nodes/CalDav/IcsFeedFunctions';
 import { HOST_ZONES, withTZ } from './helpers';
 
 /**
@@ -434,6 +435,46 @@ describe('ICS feed — node description', () => {
 			'getAll',
 			'getNext',
 			'search',
+		]);
+	});
+});
+
+describe('ICS feed — complete results', () => {
+	const daily = (count: number) =>
+		[
+			'BEGIN:VCALENDAR',
+			'BEGIN:VEVENT',
+			'UID:d',
+			'DTSTART:20270101T090000Z',
+			`RRULE:FREQ=HOURLY;COUNT=${count}`,
+			'END:VEVENT',
+			'END:VCALENDAR',
+			'',
+		].join('\r\n');
+	const window = [new Date('2027-01-01'), new Date('2030-01-01'), 'UTC'] as const;
+
+	it('returns every date up to the limit and refuses a cut-off series', () => {
+		for (const count of [999, 1000, 1001, 10000])
+			expect(expandIcsFeed(daily(count), ...window)).toHaveLength(count);
+		expect(() => expandIcsFeed(daily(10001), ...window)).toThrow(/exceeds the limit.*shorter window/);
+	});
+
+	it('reads all calendars of a feed, each with its own zone', () => {
+		const calendar = (uid: string, zone: string) =>
+			[
+				'BEGIN:VCALENDAR',
+				`X-WR-TIMEZONE:${zone}`,
+				'BEGIN:VEVENT',
+				`UID:${uid}`,
+				'DTSTART:20270601T090000',
+				'END:VEVENT',
+				'END:VCALENDAR',
+				'',
+			].join('\r\n');
+		const body = calendar('a', 'Asia/Tokyo') + calendar('b', 'Europe/Berlin');
+		expect(expandIcsFeed(body, ...window).map(({ uid, start }) => [uid, start])).toEqual([
+			['a', '2027-06-01T00:00:00.000Z'],
+			['b', '2027-06-01T07:00:00.000Z'],
 		]);
 	});
 });

@@ -4,9 +4,11 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'no
 import { builtinModules } from 'node:module';
 import { build } from 'esbuild';
 
+// From the source rather than from the compiled file, so that the libraries' module builds are
+// used. Those are smaller and do without the "globalThis" that n8n's package check refuses.
 const file = 'dist/nodes/CalDav/vendor.js';
 const { metafile, warnings } = await build({
-	entryPoints: [file],
+	entryPoints: ['nodes/CalDav/vendor.ts'],
 	outfile: file,
 	allowOverwrite: true,
 	bundle: true,
@@ -44,8 +46,7 @@ for (const input of Object.keys(metafile.inputs)) {
 	const folder = input.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
 	if (folder) add(folder);
 }
-// An already bundled file would pass as input but list no libraries.
-assert.ok(packages.size, 'Compile nodes/CalDav/vendor.ts before bundling');
+assert.ok(packages.size, 'The bundle must contain the libraries');
 // Every license we accept, with a sentence that only its text contains.
 const allowed = {
 	MIT: /Permission is hereby granted, free of charge/,

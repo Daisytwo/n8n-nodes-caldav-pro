@@ -1,5 +1,13 @@
-import { NodeApiError, NodeOperationError, type IExecuteFunctions } from 'n8n-workflow';
-import { absoluteUrl, resolveEventUrl, seriesRecurrenceRule } from '../GenericFunctions';
+import { NodeOperationError, type IExecuteFunctions } from 'n8n-workflow';
+import {
+	absoluteUrl,
+	canonicalUrl,
+	discoverCalendars,
+	isInCalendar,
+	resolveEventUrl,
+	seriesRecurrenceRule,
+} from '../GenericFunctions';
+import { httpStatus, nodeError } from './errors';
 /**
  * Explain a 403 from a write instead of passing "Forbidden" through.
  *
@@ -14,7 +22,7 @@ export function rethrowWriteError(
 	itemIndex: number,
 	calendarUrl: string,
 ): never {
-	if ((error as { httpCode?: string }).httpCode === '403') {
+	if (httpStatus(error) === '403') {
 		throw new NodeOperationError(
 			this.getNode(),
 			`The calendar rejected the write (403 Forbidden): ${calendarUrl}`,
@@ -25,7 +33,7 @@ export function rethrowWriteError(
 			},
 		);
 	}
-	throw error;
+	throw nodeError(this.getNode(), error, itemIndex);
 }
 
 /**
@@ -86,16 +94,8 @@ export function checkedUrl(
  * remove the whole calendar.
  */
 export function isCollectionUrl(url: string, calendarUrl: string): boolean {
-	const path = (value: string) => {
-		const { pathname } = new URL(value);
-		try {
-			return decodeURIComponent(pathname);
-		} catch {
-			return pathname;
-		}
-	};
-	const target = path(url);
-	const calendar = path(calendarUrl).replace(/\/+$/, '');
+	const [target] = canonicalUrl(url).split('?');
+	const calendar = canonicalUrl(calendarUrl).replace(/\/+$/, '');
 	const parent = (value: string) => value.slice(0, value.lastIndexOf('/') + 1);
 	return (
 		target.endsWith('/') ||
@@ -105,9 +105,27 @@ export function isCollectionUrl(url: string, calendarUrl: string): boolean {
 	);
 }
 
+/** Whether the allow or block list of the credential hides the calendar of an event. */
+async function isHidden(
+	ctx: IExecuteFunctions,
+	eventUrl: string,
+	serverUrl: string,
+): Promise<boolean> {
+	const { username, calendarAllowList, calendarBlockList } = await ctx.getCredentials('calDavApi');
+	if (![calendarAllowList, calendarBlockList].some((list) => String(list ?? '').trim()))
+		return false;
+	const visible = await discoverCalendars.call(ctx, serverUrl, String(username));
+	return !visible.some((calendar) => isInCalendar(eventUrl, calendar.url));
+}
+
 /**
  * Work out which resource an operation should act on, from whichever of
  * Event URL / Event UID the caller supplied.
+ *
+ * An Event URL has to belong to the selected calendar. An AI Agent gets the
+ * calendar from the workflow's author, but fills the URL itself. Workflows built
+ * before version 3 can rely on other calendars, so there only hidden ones are
+ * refused.
  */
 export async function locateEvent(
 	this: IExecuteFunctions,
@@ -117,35 +135,36 @@ export async function locateEvent(
 ): Promise<{ uid: string; eventUrl: string }> {
 	const uid = (this.getNodeParameter('uid', itemIndex, '') as string).trim();
 	const explicitUrl = (this.getNodeParameter('eventUrl', itemIndex, '') as string).trim();
-	if (!uid && !explicitUrl) {
-		throw new NodeOperationError(
-			this.getNode(),
+	const refuse = (message: string, description: string): never => {
+		throw new NodeOperationError(this.getNode(), message, { itemIndex, description });
+	};
+	if (!uid && !explicitUrl)
+		refuse(
 			'Either Event UID or Event URL is required to identify the event.',
-			{
-				itemIndex,
-				description:
-					'Read operations return both — pass the "url" field through for the most reliable result.',
-			},
+			'Read operations return both — pass the "url" field through for the most reliable result.',
 		);
-	}
-	// An explicit Event URL is origin-checked inside resolveEventUrl, before it
-	// makes any request; surface that as a node error against this item.
-	let eventUrl: string;
-	try {
-		eventUrl = await resolveEventUrl.call(this, calendarUrl, uid, explicitUrl, serverUrl);
-	} catch (error) {
-		if (error instanceof NodeOperationError || error instanceof NodeApiError) throw error;
-		throw new NodeOperationError(this.getNode(), (error as Error).message, { itemIndex });
-	}
-	if (explicitUrl && isCollectionUrl(eventUrl, calendarUrl)) {
-		throw new NodeOperationError(
-			this.getNode(),
+	if (!explicitUrl)
+		return {
+			uid,
+			eventUrl: await resolveEventUrl.call(this, calendarUrl, uid, undefined, serverUrl),
+		};
+	const eventUrl = checkedUrl.call(this, explicitUrl, calendarUrl, 'Event URL', itemIndex);
+	if (isCollectionUrl(eventUrl, calendarUrl))
+		refuse(
 			'Event URL points to a calendar, not to a single event.',
-			{
-				itemIndex,
-				description: 'Use the "url" field of an event from a read operation, not "calendarUrl".',
-			},
+			'Use the "url" field of an event from a read operation, not "calendarUrl".',
 		);
+	if (!isInCalendar(eventUrl, calendarUrl)) {
+		if (this.getNode().typeVersion >= 3)
+			refuse(
+				'Event URL belongs to a different calendar than the selected one.',
+				'Select the calendar that contains the event. For events from several calendars, use the "calendarUrl" field of the read operation as an expression in Calendar.',
+			);
+		if (await isHidden(this, eventUrl, serverUrl))
+			refuse(
+				'Event URL belongs to a calendar that the credential hides.',
+				'Check the Calendar Allow-List and Block-List in the CalDAV credential.',
+			);
 	}
 	return { uid, eventUrl };
 }

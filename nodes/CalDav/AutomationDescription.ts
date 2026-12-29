@@ -98,10 +98,59 @@ export const automationFields: INodeProperties[] = [
 	field(task('edit', 'complete', 'deleteTask'), 'Task URL', 'taskUrl', 'string', '', {
 		required: true,
 	}),
-	field(task('createTask', 'edit'), 'Task Title', 'taskTitle', 'string', ''),
-	field(task('createTask', 'edit'), 'Due', 'due', 'dateTime', '', {
-		description: 'A date without a time, such as 2027-03-25, makes the task due on that whole day',
+	field(task('createTask', 'edit'), 'Task Title', 'taskTitle', 'string', '', {
+		description: 'Required for a new task. On Update, leave empty to keep the title.',
 	}),
+	field(task('createTask', 'edit'), 'Due', 'due', 'dateTime', '', {
+		description:
+			'A date without a time, such as 2027-03-25, makes the task due on that whole day. On Update, leave empty to keep the date. If the stored task starts at a certain time, a date alone only changes the day. A start or an alarm at the moment the task is due moves along.',
+	}),
+	field(
+		task('createTask', 'edit'),
+		'Additional Fields',
+		'taskFields',
+		'collection',
+		{},
+		{
+			placeholder: 'Add Field',
+			description:
+				'On Update, any field you do not add here keeps its value, and adding a field but leaving it empty clears it',
+			options: [
+				{
+					displayName: 'Description',
+					name: 'description',
+					type: 'string',
+					typeOptions: { rows: 3 },
+					default: '',
+				},
+				{
+					displayName: 'Priority',
+					name: 'priority',
+					type: 'options',
+					default: 0,
+					options: [
+						{ name: 'High', value: 1 },
+						{ name: 'Low', value: 9 },
+						{ name: 'Medium', value: 5 },
+						{ name: 'None', value: 0 },
+					],
+				},
+				{
+					displayName: 'Remove Due Date',
+					name: 'removeDue',
+					type: 'boolean',
+					default: false,
+					displayOptions: { show: { '/operation': ['edit'] } },
+					description: 'Whether to remove the due date and the alarms that depend on it',
+				},
+			],
+		},
+	),
+	choice(task('list'), 'Task Status', 'taskStatus', 'all', [
+		['All', 'all'],
+		['Completed', 'completed'],
+		['Open', 'open'],
+	]),
 	field(multi, 'Additional Calendar Names or IDs', 'additionalCalendars', 'multiOptions', [], {
 		...calendarOptions,
 		typeOptions: { loadOptionsMethod: 'getIndividualCalendars' },
@@ -110,7 +159,7 @@ export const automationFields: INodeProperties[] = [
 	num(multi, 'Max Concurrent Requests', 'maxConcurrency', 4, 1, 12),
 	...[
 		{ ...event(...reads), '@version': [1] },
-		{ ...event(...reads), '@version': [2] },
+		{ ...event(...reads), '@version': [2, 3] },
 		av(...avail),
 	].map((show) =>
 		choice(
@@ -207,6 +256,8 @@ export const automationFields: INodeProperties[] = [
 	field(event('import'), 'ICS Text', 'ics', 'string', '', {
 		required: true,
 		typeOptions: { rows: 6 },
+		description:
+			'The content of an .ics file with one or more events. Each event keeps its UID and becomes one output item. Tasks are ignored, and the server is asked to invite nobody.',
 	}),
 	field(event('respond'), 'Attendee Email', 'attendeeEmail', 'string', '', {
 		required: true,
@@ -224,6 +275,13 @@ export const automationFields: INodeProperties[] = [
 		['Throw Error', 'error'],
 		['Update Existing Event', 'update'],
 	]),
+	flag(
+		event('update', 'delete', 'move', 'respond'),
+		'Require Strong ETag',
+		'requireEtag',
+		false,
+		'Whether to write only if the server sends a strong ETag for the event. Without one, the server cannot notice that someone else changed the event at the same time.',
+	),
 	flag(
 		event(...writes.filter((x) => x !== 'delete')),
 		'Return Full Event',

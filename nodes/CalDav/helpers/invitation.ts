@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { ICAL } from '../vendor';
-import { instantOf, wallClockToInstant } from './timezone';
+import { instantIn } from './eventFields';
+import { dateLike, occurrencesIn, slotFinder } from './recurrence';
+import { DATE_PROPERTIES, instantOf, isKnownZone, openCalendar, readCalendar } from './timezone';
+import { addTimezones } from './vtimezone';
 
 type Component = InstanceType<typeof ICAL.Component>;
-type Time = InstanceType<typeof ICAL.Time>;
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const owner = 'x-n8n-invitation-organizer';
 const cancellationVersion = 'x-n8n-sequence';
@@ -18,35 +20,37 @@ const sequence = (e: Component) => {
 const zone = (e: Component, key: string) =>
 	e.getFirstProperty(key)?.getParameter('tzid') as string | undefined;
 
-function instant(t: Time, tz?: string, fallback?: string) {
-	const floating = !t.isDate && t.zone.tzid === 'floating';
-	if (tz && floating) {
-		try {
-			new Intl.DateTimeFormat('en', { timeZone: tz });
-		} catch {
-			throw new Error('Unresolved invitation time zone');
-		}
-	}
-	const result = instantOf(t, tz || (floating ? fallback : undefined));
-	if (!Number.isFinite(result.getTime())) throw new Error('Invalid calendar time');
-	return result;
+const slotId = (time: any) => instantOf(time).toISOString();
+function slot(e: Component) {
+	const property = e.getFirstProperty('recurrence-id');
+	if (!property) return '';
+	if (property.getParameter('range')) throw new Error('Range exceptions require manual review');
+	return slotId(property.getFirstValue());
 }
-function slot(e: Component, fallback: string) {
-	const value = e.getFirstPropertyValue('recurrence-id') as Time | undefined;
-	if (!value) return '';
-	if (e.getFirstProperty('recurrence-id')?.getParameter('range'))
-		throw new Error('Range exceptions require manual review');
-	return instant(value, zone(e, 'recurrence-id'), fallback).toISOString();
-}
-function parse(raw: string) {
-	const root = new ICAL.Component(ICAL.parse(raw.replace(/^\uFEFF/, '')));
+/** Parse with all times resolved. A zone that nobody can explain needs a person to look at it. */
+function parse(raw: string, fallback: string) {
+	const defined = new Set(
+		openCalendar(raw)
+			.getAllSubcomponents('vtimezone')
+			.map((definition) => definition.getFirstPropertyValue('tzid')),
+	);
+	const root = readCalendar(raw, fallback);
 	if (root.name !== 'vcalendar') throw new Error('Expected VCALENDAR');
+	for (const event of root.getAllSubcomponents('vevent'))
+		for (const property of DATE_PROPERTIES.flatMap((name) => event.getAllProperties(name))) {
+			const tzid = property.getParameter('tzid') as string | undefined;
+			if (tzid && !defined.has(tzid) && !isKnownZone(tzid))
+				throw new Error('Unresolved invitation time zone');
+			for (const value of property.getValues() as any[])
+				if (!Number.isFinite(+instantOf(value?.start ?? value)))
+					throw new Error('Invalid calendar time');
+		}
 	return root;
 }
 export function readInvitation(raw: string, fallback: string) {
 	if (!raw || Buffer.byteLength(raw) > 2 * 1024 * 1024)
 		throw new Error('Expected invitation ICS up to 2 MiB');
-	const root = parse(raw);
+	const root = parse(raw, fallback);
 	const method = text(root, 'method').toUpperCase();
 	if (
 		root.getAllProperties('method').length !== 1 ||
@@ -63,7 +67,7 @@ export function readInvitation(raw: string, fallback: string) {
 		throw new Error('A calendar organizer email address is required');
 	const slots = new Set<string>();
 	for (const e of events) {
-		const id = slot(e, fallback);
+		const id = slot(e);
 		if (
 			text(e, 'uid') !== uid ||
 			e.getAllProperties('uid').length !== 1 ||
@@ -171,20 +175,9 @@ function verifyRule(master: Component) {
 	)
 		throw new Error('Unsupported recurrence frequency. Review the series manually.');
 }
-function findSlot(master: Component, id: string, fallback: string) {
-	const it = new ICAL.Event(master).iterator();
-	for (let i = 0; i < 20000; i++) {
-		const t = it.next();
-		if (!t) break;
-		const key = instant(t, zone(master, 'dtstart'), fallback).toISOString();
-		if (key === id) return t;
-		if (key > id) break;
-	}
-	throw new Error('Occurrence is not part of this series');
-}
 export function decide(inv: Invitation, stored?: string): Decision {
 	const { master: incoming, organizer, uid, fallback } = inv;
-	const base = stored ? parse(stored) : new ICAL.Component('vcalendar');
+	const base = stored ? parse(stored, fallback) : new ICAL.Component('vcalendar');
 	const originals = base.getAllSubcomponents('vevent');
 	let master = originals.find((e) => !e.hasProperty('recurrence-id'));
 	if (
@@ -254,22 +247,15 @@ export function decide(inv: Invitation, stored?: string): Decision {
 			base.addSubcomponent(new ICAL.Component(structuredClone(tz.toJSON())));
 	}
 	let removed = 0;
+	let find: ReturnType<typeof slotFinder> | undefined;
 	for (const e of inv.events) {
 		if (e === incoming) continue;
 		if (!isSeries(master)) return skip('missingSeries');
-		const id = slot(e, fallback);
-		const old = originals.find((o) => slot(o, fallback) === id);
+		const id = slot(e);
+		const old = originals.find((o) => slot(o) === id);
 		const exclusion = master
 			.getAllProperties('exdate')
-			.find((p) =>
-				p
-					.getValues()
-					.some(
-						(t) =>
-							instant(t, p.getParameter('tzid') as string | undefined, fallback).toISOString() ===
-							id,
-					),
-			);
+			.find((p) => p.getValues().some((t) => slotId(t) === id));
 		const cancel = inv.method === 'CANCEL' || cancelled(e);
 		if (sequence(e) < sequence(master) || (old && sequence(e) < sequence(old)))
 			return skip('stale');
@@ -285,29 +271,26 @@ export function decide(inv: Invitation, stored?: string): Decision {
 			master.removeProperty(exclusion);
 		}
 		if (old && !cancel && !newer(e, old)) continue;
-		const t = findSlot(master, id, fallback);
+		// The series itself stays the same for all changes in one invitation.
+		find ??= slotFinder(`${base.toString()}\r\n`, fallback);
+		const t = find(Date.parse(id));
+		if (!t) throw new Error('Occurrence is not part of this series');
 		if (old) base.removeSubcomponent(old);
 		if (cancel) {
-			const ex = new ICAL.Property('exdate');
-			if (t.isDate) ex.resetType('date');
-			ex.setValue(t);
-			const tz = zone(master, 'dtstart');
-			if (tz) ex.setParameter('tzid', tz);
+			const ex = dateLike('exdate', master.getFirstProperty('dtstart'), t, master);
 			ex.setParameter(cancellationVersion, String(sequence(e)));
 			master.addProperty(ex);
 			removed++;
 		} else {
 			const copy = localCopy(e, organizer, old);
-			const rid = copy.getFirstProperty('recurrence-id')!;
-			rid.setValue(t);
-			rid.removeParameter('tzid');
-			const tz = zone(master, 'dtstart');
-			if (tz) rid.setParameter('tzid', tz);
+			copy.removeAllProperties('recurrence-id');
+			copy.addProperty(dateLike('recurrence-id', master.getFirstProperty('dtstart'), t, copy));
 			base.addSubcomponent(copy);
 		}
 		changed = true;
 	}
 	if (!changed) return skip('alreadyCurrent');
+	addTimezones(base);
 	const action = !stored
 		? 'create'
 		: incoming
@@ -320,18 +303,8 @@ export function decide(inv: Invitation, stored?: string): Decision {
 
 export type Window = { start: number; end: number };
 export const day = 86400000;
-function at(time: Time, tz: string | undefined, fallback: string) {
-	return (
-		time.isDate
-			? wallClockToInstant(
-					{ year: time.year, month: time.month, day: time.day, hour: 0, minute: 0, second: 0 },
-					fallback,
-				)
-			: instant(time, tz, fallback)
-	).getTime();
-}
 export function eventDetails(raw: string) {
-	const root = parse(raw);
+	const root = openCalendar(raw);
 	const events = root.getAllSubcomponents('vevent');
 	const e = events.find((v) => !v.hasProperty('recurrence-id')) ?? events[0];
 	if (!e || !text(e, 'uid') || events.some((v) => text(v, 'uid') !== text(e, 'uid')))
@@ -345,51 +318,37 @@ export function eventDetails(raw: string) {
 		rule: text(e, 'rrule'),
 	};
 }
-// Enumerate overrides separately: moving a slot can put it inside the window
-// even when its original recurrence ID is outside it.
+/** The times an event occupies. With `only`, just these changed dates of a series. */
 export function busyWindows(
 	raw: string,
 	fallback: string,
 	range: Window,
 	only?: Set<string>,
 ): Window[] {
-	const events = parse(raw).getAllSubcomponents('vevent');
+	const calendar = parse(raw, fallback);
+	const events = calendar.getAllSubcomponents('vevent');
 	if (!events.length) throw new Error('Empty calendar resource');
-	const overrides = new Set(
-		events.filter((e) => e.hasProperty('recurrence-id')).map((e) => slot(e, fallback)),
-	);
-	const result: Window[] = [];
 	for (const e of events) {
-		if (cancelled(e)) continue;
-		const id = slot(e, fallback);
-		if (only && (!id || !only.has(id))) continue;
-		verifyRule(e);
-		if (!e.hasProperty('dtstart')) throw new Error('Event has no start time');
-		const ev = new ICAL.Event(e);
-		const tz = zone(e, 'dtstart');
-		const add = (start: Time, end: Time) => {
-			const a = at(start, tz, fallback);
-			const b = at(end, e.hasProperty('dtend') ? zone(e, 'dtend') : tz, fallback);
-			if (b < a) throw new Error('Event ends before its start');
-			if (text(e, 'transp').toUpperCase() === 'TRANSPARENT') return;
-			if (b > a && a < range.end && b > range.start) result.push({ start: a, end: b });
-			if (result.length > 2000) throw new Error('Too many slots for automatic conflict checking');
-		};
-		if (!ev.isRecurring()) {
-			add(ev.startDate, ev.endDate);
+		if (!e.hasProperty('recurrence-id') && (only || cancelled(e))) {
+			calendar.removeSubcomponent(e);
 			continue;
 		}
-		const iterator = ev.iterator();
-		for (let i = 0; ; i++) {
-			const next = iterator.next();
-			if (!next || at(next, tz, fallback) >= range.end) break;
-			if (i >= 20000) throw new Error('The recurrence check exceeded its limit');
-			if (overrides.has(instant(next, tz, fallback).toISOString())) continue;
-			const end = next.clone();
-			end.addDuration(ev.duration);
-			add(next, end);
-		}
+		if (cancelled(e)) continue;
+		verifyRule(e);
+		if (!e.hasProperty('dtstart')) throw new Error('Event has no start time');
 	}
+	const { occurrences, truncated } = occurrencesIn(calendar, range.start, range.end, fallback);
+	const result: Window[] = [];
+	for (const { component, start: first, end: last, slot: original } of occurrences) {
+		if (cancelled(component) || (only && !only.has(slotId(original)))) continue;
+		const start = instantIn(first, fallback);
+		const end = instantIn(last, fallback);
+		if (end < start) throw new Error('Event ends before its start');
+		if (text(component, 'transp').toUpperCase() === 'TRANSPARENT') continue;
+		if (end > start) result.push({ start, end });
+	}
+	if (truncated || result.length > 2000)
+		throw new Error('Too many slots for automatic conflict checking');
 	return result.sort((a, b) => a.start - b.start);
 }
 
@@ -398,7 +357,7 @@ export function previewWindows(inv: Invitation, change: Decision) {
 	const occurrenceOnly = !inv.master;
 	const e = inv.master ?? inv.events.find((v) => v.hasProperty('dtstart'));
 	if (!e) return { windows: [] };
-	const first = at(new ICAL.Event(e).startDate, zone(e, 'dtstart'), inv.fallback);
+	const first = instantIn(e.getFirstPropertyValue('dtstart'), inv.fallback);
 	const start =
 		change.series && !occurrenceOnly ? Math.max(first, Math.floor(Date.now() / day) * day) : first;
 	const range = occurrenceOnly
@@ -408,7 +367,7 @@ export function previewWindows(inv: Invitation, change: Decision) {
 		change.body,
 		inv.fallback,
 		range,
-		occurrenceOnly ? new Set(inv.events.map((v) => slot(v, inv.fallback))) : undefined,
+		occurrenceOnly ? new Set(inv.events.map(slot)) : undefined,
 	);
 	return {
 		windows,

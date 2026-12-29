@@ -1,110 +1,315 @@
 import { ICAL } from '../vendor';
 import type { CalDavEvent } from '../types';
-import { formatEventTime, instantOf, formatLocalTime, wallClockToInstant } from './timezone';
-import { masterOf, bumpRevision, applyPatchFields, type PatchEventInput } from './builder';
-function readAttendees(vevent: any): string[] {
-	return vevent
-		.getAllProperties('attendee')
-		.map((p: any) => {
-			const val = p.getFirstValue();
-			return typeof val === 'string' ? val.replace(/^mailto:/i, '') : '';
-		})
-		.filter(Boolean);
+import {
+	dateString,
+	formatEventTime,
+	formatLocalTime,
+	instantOf,
+	isKnownZone,
+	openCalendar,
+	parseWrittenDate,
+	platformZone,
+	readCalendar,
+	timeInZone,
+	utcTime,
+	workflowDate,
+} from './timezone';
+import { applyPatchFields, bumpRevision, type PatchEventInput } from './builder';
+import { addDuration, describe, endFor, instantIn, overlaps, tzidOf } from './eventFields';
+import { addTimezones } from './vtimezone';
+
+type Component = InstanceType<typeof ICAL.Component>;
+
+const DAY = 86400000;
+
+function toCalDavEvent(
+	base: ReturnType<typeof describe>,
+	{ component, start, end, slot }: Occurrence,
+	localZone?: string,
+): CalDavEvent {
+	const startZone = base.timezone;
+	const endZone = component.hasProperty('dtend') ? tzidOf(component, 'dtend') : startZone;
+	return {
+		...base,
+		start: start ? formatEventTime(start) : undefined,
+		end: end ? formatEventTime(end) : undefined,
+		startLocal: start ? formatLocalTime(start, startZone, localZone) : undefined,
+		endLocal: end ? formatLocalTime(end, endZone, localZone) : undefined,
+		allDay: start?.isDate ?? false,
+		recurrenceId: slot ? formatEventTime(slot) : undefined,
+	};
 }
 
-function readReminders(vevent: any): Array<{ minutesBefore: number; action: string }> {
-	const reminders: Array<{ minutesBefore: number; action: string }> = [];
-	for (const valarm of vevent.getAllSubcomponents('valarm')) {
-		const action = (valarm.getFirstPropertyValue('action') as string | null) ?? 'DISPLAY';
-		const trigger = valarm.getFirstProperty('trigger');
-		if (!trigger) continue;
-		const tv = trigger.getFirstValue();
-		// ICAL.Duration: negative durations are "before start". Convert to minutes.
-		let minutes = 0;
-		if (tv && typeof tv === 'object' && 'toSeconds' in tv) {
-			const seconds = (tv as any).toSeconds();
-			minutes = Math.round(Math.abs(seconds) / 60);
-		} else if (typeof tv === 'string') {
-			const match = /([-+]?)P?T?(\d+)([HMD])/i.exec(tv);
-			if (match) {
-				const n = parseInt(match[2], 10);
-				minutes =
-					match[3].toUpperCase() === 'H' ? n * 60 : match[3].toUpperCase() === 'D' ? n * 1440 : n;
-			}
-		}
-		reminders.push({ minutesBefore: minutes, action: String(action) });
+/** Identifies one date of a series, whatever zone it is written in. */
+function slotKey(time: any): string {
+	return time.isDate ? dateString(time) : String(+instantOf(time));
+}
+
+/** Express a RECURRENCE-ID or EXDATE in the form of the series start. */
+function slotLike(value: any, start: any, localZone: string): any {
+	if (value.isDate && !start.isDate) {
+		const time = start.clone();
+		Object.assign(time, { year: value.year, month: value.month, day: value.day });
+		return time;
 	}
-	return reminders;
+	if (start.isDate && !value.isDate) {
+		const midnight = !value.hour && !value.minute;
+		const { year, month, day } = midnight
+			? value
+			: timeInZone(instantOf(value), platformZone(localZone));
+		return ICAL.Time.fromData({ year, month, day, isDate: true });
+	}
+	return start.isDate ? value : timeInZone(instantOf(value), start.zone);
 }
 
-/** The TZID written on a component's DTSTART, if any. */
-function startTzid(vevent: any): string | undefined {
-	return vevent.getFirstProperty('dtstart')?.getParameter('tzid') as string | undefined;
+/* ─────────────── series ─────────────── */
+
+/** Guard rails for rules that never end or never reach the window. */
+const MAX_OCCURRENCES = 10000;
+const MAX_ITERATIONS = 250000;
+
+const LIMIT_MESSAGE =
+	`A series exceeds the limit of ${MAX_OCCURRENCES} dates in this window. ` +
+	'Choose a shorter window to get all of them.';
+
+export interface Occurrence {
+	component: any;
+	start: any;
+	end: any;
+	/** The original start of a date in a series, even if this date was moved. */
+	slot?: any;
 }
 
-function endTzid(vevent: any): string | undefined {
-	const end = vevent.getFirstProperty('dtend');
-	return end ? end.getParameter('tzid') : startTzid(vevent);
+interface Series {
+	start: any;
+	/** Start and rules alone, in the form that ical.js expands correctly. */
+	pattern: any;
+	/** The end of additional dates that have a length of their own, by the slot. */
+	ends: Map<string, any>;
+	/** Changed single dates by the slot they replace. */
+	overrides: Map<string, any>;
+	/** Whether a change also applies to all later dates. */
+	ranged: boolean;
+	isExcluded: (slot: any) => boolean;
 }
 
-// ical.js treats IANA TZIDs without VTIMEZONE as floating. For a recurring
-// DTSTART/DTEND pair RFC 5545 uses the exact duration of the first instance.
-function occurrenceEnd(master: any, details: any) {
-	if (details.item.component !== master || details.startDate.isDate || !master.hasProperty('dtend'))
-		return details.endDate;
-	const initial = new ICAL.Event(master);
-	const zone = startTzid(master);
-	const duration =
-		+instantOf(initial.endDate, endTzid(master)) - +instantOf(initial.startDate, zone);
-	return ICAL.Time.fromJSDate(new Date(+instantOf(details.startDate, zone) + duration), true);
+/** Everything about a series is shown and written back with its own zone or in UTC. */
+function inSeriesZone(time: any, start: any): any {
+	return time.isDate || time.zone === start.zone ? time.clone() : utcTime(instantOf(time));
+}
+
+/** Reduce a series to its rules and repair what ical.js reads differently from the servers. */
+function patternOf(master: any, start: any): any {
+	const pattern: any = new ICAL.Component('vevent');
+	const add = (name: string, values: any[]) => {
+		const property = new ICAL.Property(name, pattern);
+		if (values.length > 1) property.setValues(values);
+		else property.setValue(values[0]);
+		pattern.addProperty(property);
+	};
+	add('dtstart', [start.clone()]);
+	for (const property of master.getAllProperties('rrule')) {
+		const rule = property.getFirstValue().clone();
+		let until = property.getFirstValue().until?.clone();
+		if (until && !start.isDate) {
+			// A date includes the whole day, and a time without a zone is local.
+			if (until.isDate) Object.assign(until, { isDate: false, hour: 23, minute: 59, second: 59 });
+			if (until.zone === ICAL.Timezone.localTimezone) until.zone = start.zone;
+		}
+		// Some programs end a series before it starts. The first date still exists.
+		if (until && until.compare(start) < 0) until = start.clone();
+		rule.until = until ?? null;
+		add('rrule', [rule]);
+	}
+	const extra = master
+		.getAllProperties('rdate')
+		.flatMap((property: any) => property.getValues())
+		.map((value: any) => inSeriesZone(value.start ?? value, start));
+	if (extra.length) {
+		// Without a rule, ical.js returns the additional dates but not the start.
+		if (!pattern.hasProperty('rrule')) extra.push(start.clone());
+		add('rdate', extra);
+	}
+	return pattern;
+}
+
+/** Additional dates can be periods, which do not take as long as the first date. */
+function periodEnds(master: any, start: any): Map<string, any> {
+	const ends = new Map<string, any>();
+	for (const property of master.getAllProperties('rdate'))
+		for (const { start: slot, end, duration } of property.getValues())
+			if (slot) ends.set(slotKey(slot), inSeriesZone(end ?? addDuration(slot, duration), start));
+	return ends;
+}
+
+/** Collect a series from a resolved calendar. */
+function openSeries(calendar: Component, master: any, localZone: string): Series {
+	const start = master.getFirstPropertyValue('dtstart');
+	if (!start) throw new Error('Event has no start time');
+
+	// ical.js skips only the next date in its list, so one stale or repeated EXDATE
+	// would bring back all that follow.
+	const cancelled = new Set<string>();
+	for (const property of master.getAllProperties('exdate'))
+		for (const value of property.getValues())
+			cancelled.add(
+				value.isDate && !start.isDate
+					? dateString(value)
+					: slotKey(slotLike(value, start, localZone)),
+			);
+
+	const overrides = new Map<string, any>();
+	let ranged = false;
+	for (const override of calendar.getAllSubcomponents('vevent')) {
+		const id: any = override.getFirstProperty('recurrence-id');
+		if (!id || override.getFirstPropertyValue('uid') !== master.getFirstPropertyValue('uid'))
+			continue;
+		if (id.getParameter('range')) ranged = true;
+		const slot = slotLike(id.getFirstValue(), start, localZone);
+		id.setValue(slot);
+		overrides.set(slotKey(slot), override);
+	}
+	return {
+		start,
+		pattern: patternOf(master, start),
+		ends: periodEnds(master, start),
+		overrides,
+		ranged,
+		isExcluded: (slot) =>
+			cancelled.has(slotKey(slot)) || (!slot.isDate && cancelled.has(dateString(slot))),
+	};
 }
 
 /**
- * Assemble one output record. `times` overrides the component's own DTSTART /
- * DTEND, which is how a single occurrence of a series reports its own slot
- * while still carrying the series' details.
+ * A later start with the same dates from `from` on.
+ *
+ * A rule that repeats every few days, hours or minutes looks the same after any
+ * number of whole intervals. A daily series of 2015 would otherwise be counted
+ * through from the beginning for every query.
  */
-function toCalDavEvent(
-	vevent: any,
-	url: string,
-	etag: string | undefined,
-	raw: string,
-	times?: { start: any; end: any; recurrenceId?: any; tzid?: string },
-	localZone?: string,
-): CalDavEvent {
-	const event = new ICAL.Event(vevent);
-	const tzid = times?.tzid ?? startTzid(vevent);
-	const start = times?.start ?? event.startDate;
-	const end = times?.end ?? event.endDate;
-	const endZone = endTzid(vevent);
-	const rruleProp = vevent.getFirstProperty('rrule');
-	const reminders = readReminders(vevent);
-	return {
-		uid: event.uid,
-		url,
-		etag,
-		status: vevent.getFirstPropertyValue('status') ?? undefined,
-		transparency: vevent.getFirstPropertyValue('transp') ?? undefined,
-		attachments: vevent
-			.getAllProperties('attach')
-			.filter((p: any) => p.type === 'uri')
-			.map((p: any) => String(p.getFirstValue())),
-		summary: event.summary ?? undefined,
-		description: event.description ?? undefined,
-		location: event.location ?? undefined,
-		start: start ? formatEventTime(start, tzid) : undefined,
-		end: end ? formatEventTime(end, endZone) : undefined,
-		startLocal: start ? formatLocalTime(start, tzid, localZone) : undefined,
-		endLocal: end ? formatLocalTime(end, endZone, localZone) : undefined,
-		allDay: start?.isDate ?? false,
-		timezone: tzid,
-		rrule: rruleProp ? rruleProp.getFirstValue()?.toString() : undefined,
-		recurrenceId: times?.recurrenceId ? formatEventTime(times.recurrenceId, tzid) : undefined,
-		attendees: readAttendees(vevent),
-		reminders: reminders.length ? reminders : undefined,
-		raw,
-	};
+function fastForward({ pattern, start }: Series, from: number): any {
+	const rules = pattern.getAllProperties('rrule');
+	if (rules.length !== 1) return start;
+	const { freq, interval, count } = rules[0].getFirstValue();
+	const unit = { SECONDLY: 1, MINUTELY: 60, HOURLY: 3600, DAILY: 86400, WEEKLY: 604800 }[
+		freq as string
+	];
+	if (!unit || count) return start;
+	const seconds = unit * interval;
+	// One interval less, because local days can be an hour longer or shorter.
+	const steps = Math.floor((from - +instantOf(start)) / (seconds * 1000)) - 1;
+	if (steps <= 0) return start;
+	const next = start.clone();
+	if (unit >= 86400) next.adjust((steps * seconds) / 86400, 0, 0, 0);
+	else next.adjust(0, 0, 0, steps * seconds);
+	return next;
 }
+
+/** The dates of a series in order, without cancelled ones. Returns true if it gave up. */
+function* slotsOf(series: Series, from = -Infinity): Generator<any, boolean> {
+	const begin = Number.isFinite(from) ? fastForward(series, from) : series.start;
+	const iterator = new ICAL.Event(series.pattern).iterator(begin);
+	let previous = '';
+	for (let i = 0; i < MAX_ITERATIONS; i++) {
+		const slot = iterator.next();
+		if (!slot) return false;
+		const key = slotKey(slot);
+		if (key === previous || series.isExcluded(slot)) continue;
+		previous = key;
+		yield slot;
+	}
+	return true;
+}
+
+const isRecurring = (vevent: any) => vevent.hasProperty('rrule') || vevent.hasProperty('rdate');
+
+/**
+ * All dates of the events in a calendar object that overlap a window.
+ *
+ * A time-range REPORT returns the whole object — the master VEVENT plus any
+ * RECURRENCE-ID overrides — not the matching occurrences. `calendar` has to
+ * come from readCalendar, and is used up by this function.
+ */
+export function occurrencesIn(
+	calendar: Component,
+	from: number,
+	to: number,
+	localZone: string,
+): { occurrences: Occurrence[]; truncated: boolean } {
+	const vevents: any[] = calendar.getAllSubcomponents('vevent');
+	const occurrences: Occurrence[] = [];
+	let truncated = false;
+	const add = (occurrence: Occurrence) => {
+		const { start, end } = occurrence;
+		if (!overlaps(instantIn(start, localZone), instantIn(end, localZone), from, to)) return;
+		occurrences.push(occurrence);
+	};
+	const whole = (component: any, slot?: any) => {
+		const start = component.getFirstPropertyValue('dtstart');
+		// An event we cannot place is kept: dropping it would hide it entirely.
+		if (!start) occurrences.push({ component, start: undefined, end: undefined, slot });
+		else add({ component, start, end: endFor(component, start), slot });
+	};
+
+	const masters = vevents.filter((v) => !v.hasProperty('recurrence-id'));
+	// An invitation to single dates of a series, or a server that trimmed the
+	// series to what matched. Report them as they are.
+	if (!masters.length) for (const v of vevents) whole(v, v.getFirstPropertyValue('recurrence-id'));
+
+	for (const master of masters) {
+		if (!isRecurring(master)) {
+			whole(master);
+			continue;
+		}
+		const series = openSeries(calendar, master, localZone);
+		for (const override of series.overrides.values()) {
+			const slot = override.getFirstPropertyValue('recurrence-id');
+			if (!series.isExcluded(slot)) whole(override, slot);
+		}
+		const event: any = new ICAL.Event(master, {
+			exceptions: series.ranged ? [...series.overrides.values()] : [],
+		});
+		// Apart from periods, later dates are longer than the first only by the offset between
+		// two zones.
+		let longest = Math.max(
+			0,
+			instantIn(endFor(master, series.start), localZone) - instantIn(series.start, localZone),
+		);
+		for (const [slot, end] of series.ends)
+			longest = Math.max(longest, +instantOf(end) - Number(slot));
+		const earliest = series.ranged ? -Infinity : from - longest - 2 * DAY;
+		const slots = slotsOf(series, earliest);
+		for (let count = 0; ; ) {
+			const { value: slot, done } = slots.next();
+			if (done) {
+				truncated ||= slot === true;
+				break;
+			}
+			if (instantIn(slot, localZone) >= to) break;
+			const key = slotKey(slot);
+			if (+instantOf(slot) < earliest || series.overrides.has(key)) continue;
+			const before = occurrences.length;
+			const details = series.ranged ? event.getOccurrenceDetails(slot) : undefined;
+			const component = details?.item.component ?? master;
+			const start = details?.startDate ?? slot;
+			const end = component === master ? series.ends.get(key) : undefined;
+			add({ component, start, end: end ?? endFor(component, start), slot });
+			if (occurrences.length === before) continue;
+			if (++count > MAX_OCCURRENCES) {
+				occurrences.pop();
+				truncated = true;
+				break;
+			}
+		}
+	}
+	const at = new Map(
+		occurrences.map((o) => [o, o.start ? instantIn(o.start, localZone) : -Infinity]),
+	);
+	occurrences.sort((a, b) => at.get(a)! - at.get(b)!);
+	return { occurrences, truncated };
+}
+
+/* ─────────────── calendar objects to event records ─────────────── */
 
 /**
  * Parse a raw iCalendar VCALENDAR into a normalised event. Uses ical.js for
@@ -120,49 +325,176 @@ export function parseICalEvent(
 	localZone?: string,
 ): CalDavEvent | null {
 	try {
-		const comp = new ICAL.Component(ICAL.parse(raw));
-		const vevents = comp.getAllSubcomponents('vevent');
-		if (!vevents.length) return null;
-		// Prefer the master. Taking the first component blindly would return an
-		// overridden instance when the server happens to serialise it first.
-		const master = vevents.find((v: any) => !v.hasProperty('recurrence-id')) ?? vevents[0];
-		return toCalDavEvent(master, url, etag, raw, undefined, localZone);
+		return expand(raw, url, etag, undefined, localZone).events[0] ?? null;
 	} catch {
 		return null;
 	}
 }
 
-/**
- * Find the slot a `recurrenceId` names, as the series itself generates it.
- *
- * The value has to come from the rule rather than from the caller's string:
- * an overridden instance may have been moved, and EXDATE and RECURRENCE-ID
- * must both carry the *original* slot, not where the event ended up.
- */
-function findOccurrence(master: any, tzid: string | undefined, recurrenceId: string): any | null {
-	const event = new ICAL.Event(master);
-	if (!event.isRecurring()) return null;
-	const target = new Date(recurrenceId).getTime();
-	const iterator = event.iterator();
-	let next: any;
-	let iterations = 0;
-	while ((next = iterator.next())) {
-		if (++iterations > MAX_ITERATIONS_PER_OBJECT) break;
-		if (formatEventTime(next, tzid) === recurrenceId) return next;
-		// The iterator is ordered, so once we are past the target it is not here.
-		if (!Number.isNaN(target) && instantOf(next, tzid).getTime() > target) break;
+function expand(
+	raw: string,
+	url: string,
+	etag: string | undefined,
+	range: { from: number; to: number } | undefined,
+	localZone = 'UTC',
+): { events: CalDavEvent[]; truncated: boolean } {
+	const calendar = readCalendar(raw, localZone);
+	const vevents: any[] = calendar.getAllSubcomponents('vevent');
+	if (!vevents.length) throw new Error('Missing VEVENT');
+	let result: ReturnType<typeof occurrencesIn>;
+	if (range) result = occurrencesIn(calendar, range.from, range.to, localZone);
+	else {
+		// Prefer the master. Nothing fixes the order of the components.
+		const masters = vevents.filter((v) => !v.hasProperty('recurrence-id'));
+		const occurrences = (masters.length ? masters : vevents).map((component) => {
+			const start = component.getFirstPropertyValue('dtstart');
+			const slot = component.getFirstPropertyValue('recurrence-id') ?? undefined;
+			return { component, start, end: start && endFor(component, start), slot };
+		});
+		result = { occurrences, truncated: false };
 	}
-	return null;
+	const known = new Map<any, ReturnType<typeof describe>>();
+	const events = result.occurrences.map((occurrence) => {
+		const { component } = occurrence;
+		if (!known.has(component)) known.set(component, describe(component, url, etag, raw, localZone));
+		return toCalDavEvent(known.get(component)!, occurrence, localZone);
+	});
+	return { events, truncated: result.truncated };
+}
+
+/**
+ * Turn one calendar object into the event records that fall inside a window,
+ * expanding recurrence rules into individual occurrences.
+ *
+ * Without a range, recurrence is left alone and the master is returned as-is.
+ *
+ * A series with too many dates is cut off. `onLimit` is told about it, and
+ * without it a strict call throws rather than returning part of the dates.
+ */
+export function expandCalendarObject(
+	raw: string,
+	url: string,
+	etag?: string,
+	rangeStart?: Date,
+	rangeEnd?: Date,
+	localZone?: string,
+	strict = false,
+	onLimit?: () => void,
+): CalDavEvent[] {
+	const range = rangeStart && rangeEnd ? { from: +rangeStart, to: +rangeEnd } : undefined;
+	const run = () => {
+		const { events, truncated } = expand(raw, url, etag, range, localZone);
+		if (truncated && strict && !onLimit) throw new Error(LIMIT_MESSAGE);
+		if (truncated) onLimit?.();
+		return events;
+	};
+	if (strict) return run();
+	try {
+		return run();
+	} catch {
+		return [];
+	}
+}
+
+/* ─────────────── changing single dates ─────────────── */
+
+/** An object to be written back, next to a resolved copy to look dates up in. */
+function openForEdit(raw: string, localZone: string) {
+	const calendar = openCalendar(raw);
+	const vevents: any[] = calendar.getAllSubcomponents('vevent');
+	const resolved = readCalendar(raw, localZone);
+	const views: any[] = resolved.getAllSubcomponents('vevent');
+	const index = views.findIndex((v) => !v.hasProperty('recurrence-id'));
+	if (!vevents.length) throw new Error('The stored calendar resource contains no VEVENT.');
+	const masterView = views[index];
+	return {
+		calendar,
+		vevents,
+		views,
+		master: vevents[index],
+		masterView,
+		series:
+			masterView && isRecurring(masterView)
+				? openSeries(resolved, masterView, localZone)
+				: undefined,
+	};
+}
+type Editable = ReturnType<typeof openForEdit>;
+
+/** The key of the date a caller asks for. Read operations return a UTC instant or a date. */
+function requestedKey(
+	recurrenceId: string,
+	like: any,
+	localZone: string,
+): { key: string; at: number } | undefined {
+	const written = parseWrittenDate(recurrenceId);
+	if (!written) return;
+	if (like?.isDate) {
+		const { year, month, day } = written;
+		return { key: dateString(written), at: Date.UTC(year, month - 1, day) };
+	}
+	const zone = like?.zone?.tzid;
+	const at = +workflowDate(recurrenceId, zone !== 'UTC' && isKnownZone(zone) ? zone : localZone);
+	return { key: String(at), at };
+}
+
+/** Find a single date: the component that changes it, and the slot the rule generated. */
+function findOccurrence(edit: Editable, recurrenceId: string, localZone: string) {
+	const ids = edit.views.map((v) => v.getFirstPropertyValue('recurrence-id'));
+	const like = edit.series?.start ?? ids.find(Boolean);
+	const wanted = like && requestedKey(recurrenceId, like, localZone);
+	if (wanted) {
+		const index = ids.findIndex((id) => id && slotKey(id) === wanted.key);
+		let slot: any;
+		if (edit.series) {
+			// The slot has to come from the rule rather than from the caller's string:
+			// EXDATE and RECURRENCE-ID must both carry the original start.
+			for (const next of slotsOf(edit.series, wanted.at - 2 * DAY)) {
+				if (slotKey(next) === wanted.key) slot = next;
+				if (slot || +instantOf(next) > wanted.at) break;
+			}
+		}
+		if (slot || index >= 0) return { slot, index };
+	}
+	throw new Error(
+		`No occurrence of this series starts at ${recurrenceId}. Use the "recurrenceId" value from a read operation.`,
+	);
+}
+
+/**
+ * Look up dates of a series by their original start. Finds cancelled dates as
+ * well, because an invitation can bring them back.
+ */
+export function slotFinder(raw: string, localZone: string): (at: number) => any {
+	const { series } = openForEdit(raw, localZone);
+	return (at) => {
+		if (!series) return undefined;
+		for (const slot of slotsOf({ ...series, isExcluded: () => false }, at - 2 * DAY)) {
+			if (+instantOf(slot) === at) return slot;
+			if (+instantOf(slot) > at) break;
+		}
+		return undefined;
+	};
+}
+
+/** The component that describes one date, if the date was changed individually. */
+export function findOverride(
+	raw: string,
+	recurrenceId: string,
+	localZone = 'UTC',
+): { calendar: Component; override: any } | undefined {
+	const edit = openForEdit(raw, localZone);
+	const { index } = findOccurrence(edit, recurrenceId, localZone);
+	return index < 0 ? undefined : { calendar: edit.calendar, override: edit.vevents[index] };
 }
 
 /** Copy DTSTART's storage form onto another date property. */
-function dateLike(name: string, source: any, value: any, owner: any): any {
+export function dateLike(name: string, source: any, value: any, owner: any): any {
 	const prop = new ICAL.Property(name, owner);
-	const isDate = source?.type === 'date';
-	if (isDate) prop.resetType('date');
 	prop.setValue(value);
 	const tzid = source?.getParameter('tzid');
-	if (!isDate && tzid) prop.setParameter('tzid', tzid);
+	if (tzid && !value.isDate && value.zone !== ICAL.Timezone.utcTimezone)
+		prop.setParameter('tzid', tzid);
 	return prop;
 }
 
@@ -173,31 +505,21 @@ function dateLike(name: string, source: any, value: any, owner: any): any {
  * cannot be deleted on its own — it is cancelled by adding its slot to EXDATE.
  * Any override previously written for that slot goes too, or it would linger as
  * an orphan the server still returns.
+ *
+ * Returns an empty string if nothing is left. That happens for an invitation to
+ * a single date, which contains no series.
  */
-export function removeOccurrence(raw: string, recurrenceId: string): string {
-	const comp = new ICAL.Component(ICAL.parse(raw));
-	const master = masterOf(comp);
-	if (!master) throw new Error('The stored calendar resource contains no VEVENT.');
-	const dtstart = master.getFirstProperty('dtstart');
-	const tzid = dtstart?.getParameter('tzid') as string | undefined;
-
-	const slot = findOccurrence(master, tzid, recurrenceId);
-	if (!slot) {
-		throw new Error(
-			`No occurrence of this series starts at ${recurrenceId}. Use the "recurrenceId" value from a read operation.`,
-		);
-	}
-
-	master.addProperty(dateLike('exdate', dtstart, slot, master));
-
-	for (const override of comp.getAllSubcomponents('vevent')) {
-		if (!override.hasProperty('recurrence-id')) continue;
-		const rid = override.getFirstProperty('recurrence-id')?.getFirstValue();
-		if (formatEventTime(rid, tzid) === recurrenceId) comp.removeSubcomponent(override);
-	}
-
-	bumpRevision(master);
-	return `${comp.toString()}\r\n`;
+export function removeOccurrence(raw: string, recurrenceId: string, localZone = 'UTC'): string {
+	const edit = openForEdit(raw, localZone);
+	const { calendar, vevents, master } = edit;
+	const { slot, index } = findOccurrence(edit, recurrenceId, localZone);
+	if (index >= 0) calendar.removeSubcomponent(vevents[index]);
+	if (slot)
+		master.addProperty(dateLike('exdate', master.getFirstProperty('dtstart'), slot, master));
+	if (master) bumpRevision(master);
+	if (!calendar.getAllSubcomponents('vevent').length) return '';
+	addTimezones(calendar);
+	return `${calendar.toString()}\r\n`;
 }
 
 /**
@@ -208,50 +530,48 @@ export function removeOccurrence(raw: string, recurrenceId: string): string {
  * series' details, minus the recurrence properties themselves — an override
  * that carried the RRULE would define a second series.
  */
-export function patchOccurrence(raw: string, recurrenceId: string, patch: PatchEventInput): string {
-	const comp = new ICAL.Component(ICAL.parse(raw));
-	const master = masterOf(comp);
-	if (!master) throw new Error('The stored calendar resource contains no VEVENT.');
-	const dtstart = master.getFirstProperty('dtstart');
-	const tzid = dtstart?.getParameter('tzid') as string | undefined;
-
-	let override = comp
-		.getAllSubcomponents('vevent')
-		.find(
-			(v: any) =>
-				v.hasProperty('recurrence-id') &&
-				formatEventTime(v.getFirstProperty('recurrence-id')?.getFirstValue(), tzid) ===
-					recurrenceId,
-		);
-
+export function patchOccurrence(
+	raw: string,
+	recurrenceId: string,
+	patch: PatchEventInput,
+	localZone = 'UTC',
+): string {
+	const edit = openForEdit(raw, localZone);
+	const { calendar, vevents, master, masterView } = edit;
+	const { slot, index } = findOccurrence(edit, recurrenceId, localZone);
+	let override = vevents[index];
 	if (!override) {
-		const slot = findOccurrence(master, tzid, recurrenceId);
-		if (!slot) {
-			throw new Error(
-				`No occurrence of this series starts at ${recurrenceId}. Use the "recurrenceId" value from a read operation.`,
-			);
-		}
-		override = new ICAL.Component(ICAL.parse(master.toString()));
+		override = new ICAL.Component(ICAL.parse(master.toString()) as never);
 		for (const name of ['rrule', 'rdate', 'exdate']) override.removeAllProperties(name);
+		const dtstart = master.getFirstProperty('dtstart');
 		override.addProperty(dateLike('recurrence-id', dtstart, slot, override));
 
-		// Start the override at the slot the rule generated, keeping the series'
-		// duration, so a patch that only changes the title leaves the time alone.
-		const details = new ICAL.Event(master).getOccurrenceDetails(slot);
+		// Start the override at the slot the rule generated, keeping the duration of
+		// this date, so a patch that only changes the title leaves the time alone.
 		override.removeAllProperties('dtstart');
-		override.removeAllProperties('dtend');
-		override.addProperty(dateLike('dtstart', dtstart, details.startDate, override));
-		if (!master.hasProperty('duration')) {
-			const end = occurrenceEnd(master, details);
-			if (end.zone === ICAL.Timezone.utcTimezone) override.addPropertyWithValue('dtend', end);
-			else override.addProperty(dateLike('dtend', dtstart, end, override));
+		override.addProperty(dateLike('dtstart', dtstart, slot, override));
+		const own = edit.series?.ends.get(slotKey(slot));
+		const name = master.hasProperty('dtend') ? 'dtend' : 'dtstart';
+		if (own || name === 'dtend') {
+			const { zone } = masterView.getFirstPropertyValue(name);
+			const end = own ?? endFor(masterView, slot);
+			for (const old of ['dtend', 'duration']) override.removeAllProperties(old);
+			override.addProperty(
+				dateLike(
+					'dtend',
+					master.getFirstProperty(name),
+					end.isDate ? end : timeInZone(instantOf(end), zone),
+					override,
+				),
+			);
 		}
-		comp.addSubcomponent(override);
+		calendar.addSubcomponent(override);
 	}
 
 	applyPatchFields(override, patch);
 	bumpRevision(override);
-	return `${comp.toString()}\r\n`;
+	addTimezones(calendar);
+	return `${calendar.toString()}\r\n`;
 }
 
 /**
@@ -263,182 +583,16 @@ export function patchOccurrence(raw: string, recurrenceId: string, patch: PatchE
  */
 export function seriesRecurrenceRule(raw: string): string | undefined {
 	try {
-		const comp = new ICAL.Component(ICAL.parse(raw));
-		const vevents = comp.getAllSubcomponents('vevent');
-		const master = vevents.find((v: any) => !v.hasProperty('recurrence-id'));
-		const rule = master?.getFirstProperty('rrule')?.getFirstValue();
+		const vevents: any[] = openCalendar(raw).getAllSubcomponents('vevent');
+		const master = vevents.find((v) => !v.hasProperty('recurrence-id'));
+		const rule = master?.getFirstPropertyValue('rrule');
+		// An invitation to a single date holds just this date.
 		return rule
 			? String(rule)
-			: master?.hasProperty('rdate') || vevents.some((v) => v.hasProperty('recurrence-id'))
+			: master?.hasProperty('rdate') || vevents.length > 1
 				? 'recurring'
 				: undefined;
 	} catch {
 		return undefined;
-	}
-}
-
-/**
- * Whether an event overlaps the requested window.
- *
- * An all-day event covers its dates in the reader's zone. A CalDAV server compares
- * them in UTC, so in Berlin it also returns yesterday's event for "Today".
- */
-export function eventInWindow(
-	event: CalDavEvent,
-	rangeStart: Date,
-	rangeEnd: Date,
-	localZone = 'UTC',
-): boolean {
-	const instant = (value?: string) => {
-		const date = event.allDay ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '') : null;
-		if (!date) return Date.parse(value ?? '');
-		const [year, month, day] = date.slice(1).map(Number);
-		return +wallClockToInstant({ year, month, day, hour: 0, minute: 0, second: 0 }, localZone);
-	};
-	const start = instant(event.start);
-	// An event we cannot place is kept: dropping it would hide it entirely.
-	if (!Number.isFinite(start)) return true;
-	const parsedEnd = instant(event.end);
-	// A zero-length event still occupies its start instant.
-	const end = parsedEnd > start ? parsedEnd : start + 1;
-	return end > rangeStart.getTime() && start < rangeEnd.getTime();
-}
-
-// Guard rails for pathological series (an RRULE with no UNTIL/COUNT over a wide
-// window, or a corrupt rule that fails to advance).
-const MAX_OCCURRENCES_PER_OBJECT = 1000;
-const MAX_ITERATIONS_PER_OBJECT = 20000;
-
-/**
- * Turn one calendar object into the event records that fall inside a window,
- * expanding recurrence rules into individual occurrences.
- *
- * A time-range REPORT returns the whole object — the master VEVENT plus any
- * RECURRENCE-ID overrides — not the matching occurrences. Reading only the
- * master, as this node did before, reported a weekly series at its original
- * 2020 start date and made "Get Next" skip it entirely.
- *
- * Without a range, recurrence is left alone and the master is returned as-is.
- */
-export function expandCalendarObject(
-	raw: string,
-	url: string,
-	etag?: string,
-	rangeStart?: Date,
-	rangeEnd?: Date,
-	localZone?: string,
-	strict = false,
-): CalDavEvent[] {
-	try {
-		const comp = new ICAL.Component(ICAL.parse(raw));
-		const vevents = comp.getAllSubcomponents('vevent');
-		if (!vevents.length) {
-			if (strict) throw new Error('Missing VEVENT');
-			return [];
-		}
-
-		const inWindow = (event: CalDavEvent) =>
-			!rangeStart || !rangeEnd || eventInWindow(event, rangeStart, rangeEnd, localZone);
-		const masters = vevents.filter((v: any) => !v.hasProperty('recurrence-id'));
-		const overrides = vevents.filter((v: any) => v.hasProperty('recurrence-id'));
-
-		// An object can arrive holding only overrides when the server trims the
-		// series to what matched. Report them as standalone events.
-		if (!masters.length) {
-			return overrides
-				.map((v: any) => toCalDavEvent(v, url, etag, raw, undefined, localZone))
-				.filter(inWindow);
-		}
-
-		const out: CalDavEvent[] = [];
-		for (const master of masters) {
-			const event = new ICAL.Event(master);
-			if (!rangeStart || !rangeEnd || !event.isRecurring()) {
-				const single = toCalDavEvent(master, url, etag, raw, undefined, localZone);
-				if (inWindow(single)) out.push(single);
-				continue;
-			}
-			for (const o of overrides) {
-				if ((o.getFirstPropertyValue('uid') as string) === event.uid) {
-					event.relateException(new ICAL.Event(o));
-				}
-			}
-
-			const tzid = startTzid(master);
-			// Compare date-only occurrences at midnight in the query zone, including on DST days.
-			const inWindowZone = (t: any, zone?: string) =>
-				t.isDate && localZone
-					? wallClockToInstant(
-							{ year: t.year, month: t.month, day: t.day, hour: 0, minute: 0, second: 0 },
-							localZone,
-						)
-					: instantOf(t, zone);
-			const emitted = new Set<string>();
-			const iterator = event.iterator();
-			let next: any;
-			let iterations = 0;
-			let collected = 0;
-			while ((next = iterator.next())) {
-				if (++iterations > MAX_ITERATIONS_PER_OBJECT) {
-					if (strict) throw new Error('Recurrence iteration limit reached');
-					break;
-				}
-				// EXDATE and overrides are applied by getOccurrenceDetails, so the
-				// details — not the raw iterator time — decide the real slot.
-				const details = event.getOccurrenceDetails(next);
-				const actualZone = startTzid(details.item.component);
-				const startsAt = inWindowZone(details.startDate, actualZone);
-				if (startsAt >= rangeEnd) {
-					// An exception can move a single date past the end without moving later slots.
-					if (inWindowZone(next, tzid) >= rangeEnd) break;
-					continue;
-				}
-				const endDate = occurrenceEnd(master, details);
-				const endsAt = inWindowZone(endDate, endTzid(details.item.component));
-				// Keep occurrences that overlap the window, matching how the server
-				// selected the object in the first place.
-				if (endsAt.getTime() <= rangeStart.getTime()) continue;
-				const recurrenceId = formatEventTime(next, tzid);
-				emitted.add(recurrenceId);
-				out.push({
-					...toCalDavEvent(
-						details.item.component,
-						url,
-						etag,
-						raw,
-						{ start: details.startDate, end: endDate, tzid: actualZone },
-						localZone,
-					),
-					recurrenceId,
-				});
-				if (++collected >= MAX_OCCURRENCES_PER_OBJECT) {
-					if (strict) throw new Error('Recurrence output limit reached');
-					break;
-				}
-			}
-			// A later original slot may have moved into the requested window. The
-			// regular iterator can already have passed the end before reaching it.
-			for (const override of overrides) {
-				if (override.getFirstPropertyValue('uid') !== event.uid) continue;
-				const rid = override.getFirstPropertyValue('recurrence-id');
-				const recurrenceId = formatEventTime(rid, tzid);
-				if (emitted.has(recurrenceId) || inWindowZone(rid, tzid) < rangeEnd) continue;
-				const actual = new ICAL.Event(override);
-				const zone = startTzid(override);
-				if (
-					inWindowZone(actual.startDate, zone) < rangeEnd &&
-					inWindowZone(actual.endDate, endTzid(override)) > rangeStart
-				) {
-					out.push({
-						...toCalDavEvent(override, url, etag, raw, undefined, localZone),
-						recurrenceId,
-					});
-				}
-			}
-		}
-		return out;
-	} catch (error) {
-		if (strict) throw error;
-		return [];
 	}
 }

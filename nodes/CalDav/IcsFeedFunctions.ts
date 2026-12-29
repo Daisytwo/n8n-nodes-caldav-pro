@@ -1,12 +1,13 @@
 import type {
+	ICredentialTestFunctions,
 	IDataObject,
 	IExecuteFunctions,
 	IHttpRequestOptions,
-	ILoadOptionsFunctions,
+	INodeCredentialTestResult,
 } from 'n8n-workflow';
 
 import { expandCalendarObject, simplifyEvent, type CalDavEvent } from './GenericFunctions';
-import { ICAL } from './vendor';
+import { splitObjects } from './helpers/calendarObject';
 
 /**
  * External ICS feeds: a read-only path that shares no code with CalDAV.
@@ -32,7 +33,8 @@ import { ICAL } from './vendor';
  * egress from the n8n host if that matters to you.
  */
 
-type FeedCtx = IExecuteFunctions | ILoadOptionsFunctions;
+/** The only thing a feed needs from n8n is its HTTP client, without any credential. */
+type FeedCtx = { helpers: Pick<IExecuteFunctions['helpers'], 'httpRequest'> };
 
 /** The largest feed body this node reads, in bytes. */
 export const MAX_FEED_BYTES = 5 * 1024 * 1024;
@@ -322,9 +324,42 @@ function statusError(status: number): Error {
 	return feedError(`The feed request failed with HTTP ${status}.`);
 }
 
-/* ─────────────── feed parsing ─────────────── */
+/**
+ * Test a feed from the credential dialog, with the same checks as a real run.
+ *
+ * n8n could test a credential from its declaration alone, but would then send
+ * the request on a path that skips the URL guard above.
+ */
+export async function testIcsFeed(
+	ctx: ICredentialTestFunctions,
+	feedUrl: string,
+): Promise<INodeCredentialTestResult> {
+	// Credential tests get no other HTTP helper than this one.
+	const { request } = ctx.helpers;
+	const httpRequest = async (options: IHttpRequestOptions) =>
+		request({
+			method: 'GET',
+			uri: options.url,
+			headers: options.headers,
+			timeout: options.timeout,
+			followRedirect: false,
+			resolveWithFullResponse: true,
+			simple: false,
+			json: false,
+		});
+	try {
+		const body = await fetchIcsFeed.call({ helpers: { httpRequest } }, feedUrl);
+		const { length } = splitFeedObjects(body);
+		return {
+			status: 'OK',
+			message: `The feed can be read. Events and series in it: ${length}.`,
+		};
+	} catch (error) {
+		return { status: 'Error', message: (error as Error).message };
+	}
+}
 
-const FEED_PRODID = '-//Daisytwo//n8n-nodes-caldav-pro//EN';
+/* ─────────────── feed parsing ─────────────── */
 
 /**
  * Split a feed into one calendar object per event, the shape a CalDAV server
@@ -332,58 +367,14 @@ const FEED_PRODID = '-//Daisytwo//n8n-nodes-caldav-pro//EN';
  *
  * The point is to reach `expandCalendarObject` — the same recurrence, EXDATE,
  * override, all-day and timezone handling the CalDAV path uses — with input it
- * already understands, instead of a second parser that would drift from it. Each
- * object carries only the VTIMEZONE components its own events reference, so an
- * event with a non-IANA TZID still resolves.
+ * already understands, instead of a second parser that would drift from it.
  */
 export function splitFeedObjects(body: string): string[] {
-	let comp: any;
 	try {
-		comp = new ICAL.Component(ICAL.parse(body));
+		return splitObjects(body).map(({ text }) => text);
 	} catch {
 		throw feedError('The feed is not a valid iCalendar document and could not be parsed.');
 	}
-	const vevents = comp.getAllSubcomponents('vevent');
-	if (!vevents.length) return [];
-
-	const zones = new Map<string, string>();
-	for (const vtimezone of comp.getAllSubcomponents('vtimezone')) {
-		const tzid = vtimezone.getFirstPropertyValue('tzid');
-		if (tzid) zones.set(String(tzid), vtimezone.toString());
-	}
-
-	// One object per UID: a series master and its RECURRENCE-ID overrides have to
-	// stay together, or the overrides are reported as separate events.
-	const groups = new Map<string, any[]>();
-	vevents.forEach((vevent: any, index: number) => {
-		const uid = vevent.getFirstPropertyValue('uid');
-		const key = uid ? String(uid) : ` ${index}`;
-		const existing = groups.get(key);
-		if (existing) existing.push(vevent);
-		else groups.set(key, [vevent]);
-	});
-
-	const objects: string[] = [];
-	for (const group of groups.values()) {
-		const tzids = new Set<string>();
-		for (const vevent of group) {
-			for (const property of vevent.getAllProperties()) {
-				const tzid = property.getParameter('tzid');
-				if (tzid) tzids.add(String(tzid));
-			}
-		}
-		objects.push(
-			[
-				'BEGIN:VCALENDAR',
-				'VERSION:2.0',
-				`PRODID:${FEED_PRODID}`,
-				...[...tzids].map((tzid) => zones.get(tzid)).filter(Boolean),
-				...group.map((vevent: any) => vevent.toString()),
-				'END:VCALENDAR',
-			].join('\r\n') + '\r\n',
-		);
-	}
-	return objects;
 }
 
 /**
@@ -397,11 +388,28 @@ export function expandIcsFeed(
 	localZone?: string,
 ): CalDavEvent[] {
 	const events: CalDavEvent[] = [];
+	let truncated = false;
 	for (const object of splitFeedObjects(body)) {
 		// The URL is deliberately empty: a feed event has no addressable resource,
 		// and the feed's own URL must never reach an output field.
-		events.push(...expandCalendarObject(object, '', undefined, rangeStart, rangeEnd, localZone));
+		events.push(
+			...expandCalendarObject(
+				object,
+				'',
+				undefined,
+				rangeStart,
+				rangeEnd,
+				localZone,
+				false,
+				() => (truncated = true),
+			),
+		);
 	}
+	// Feed events have no field that could say that some are missing.
+	if (truncated)
+		throw feedError(
+			'A series in the feed exceeds the limit of 10000 dates in this window. Choose a shorter window.',
+		);
 	return events;
 }
 

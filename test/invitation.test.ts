@@ -5,8 +5,14 @@ import {
 	previewWindows,
 	busyWindows,
 } from '../nodes/CalDav/helpers/invitation';
-import { invitationResources } from '../nodes/CalDav/GenericFunctions';
+import {
+	expandCalendarObject,
+	invitationResources,
+	workflowDate,
+} from '../nodes/CalDav/GenericFunctions';
 import { CalDav } from '../nodes/CalDav/CalDav.node';
+import { calDavServer, event as storedEvent, work } from './server';
+import { HOST_ZONES, withTZ } from './helpers';
 const tz = 'Europe/Berlin';
 const at = 'DTSTART;TZID=Europe/Berlin:20370327T100000\r\nDTEND;TZID=Europe/Berlin:20370327T110000';
 const event = (seq = 0, fields = at, uid = 'abc') =>
@@ -164,10 +170,10 @@ it('rejects ambiguous properties and mixed dates', () => {
 	);
 });
 
-it('retains both editor versions and scopes the review fields to the right operations', () => {
+it('retains all editor versions and scopes the review fields to the right operations', () => {
 	const node = new CalDav().description;
-	expect(node.version).toEqual([1, 2]);
-	expect(node.defaultVersion).toBe(2);
+	expect(node.version).toEqual([1, 2, 3]);
+	expect(node.defaultVersion).toBe(3);
 	for (const name of [
 		'invitationIcs',
 		'reviewId',
@@ -221,4 +227,88 @@ it('preserves the independent 4.1 calendar, task, and availability actions', () 
 	expect(operations('task')).toEqual(
 		expect.arrayContaining(['createTask', 'list', 'complete', 'edit', 'deleteTask']),
 	);
+});
+
+describe('the same times as the calendar', () => {
+	const file = work + 'busy.ics';
+	const preview = (dav: ReturnType<typeof calDavServer>, start: string, end: string) =>
+		dav
+			.run('previewInvitation', {
+				invitationIcs: make(event(0, `DTSTART:${start}\r\nDTEND:${end}`)),
+			})
+			.then(([plan]) => plan);
+	const check = (dav: ReturnType<typeof calDavServer>, timeMin: string, timeMax: string) =>
+		dav
+			.run('check', { resource: 'availability', timeMin, timeMax })
+			.then(([result]) => result.available);
+
+	it('blocks the whole local day for an all-day event', async () => {
+		const day = storedEvent('d', 'DTSTART;VALUE=DATE:20310714', 'DTEND;VALUE=DATE:20310715');
+		const dav = calDavServer({
+			files: { [file]: day },
+			// Servers compare whole days in UTC.
+			answer: ({ body }) => {
+				const range = /time-range start="(\w+)" end="(\w+)"/.exec(body);
+				return range && !(range[1] < '20310715T000000Z' && range[2] > '20310714T000000Z')
+					? { statusCode: 207, body: '<multistatus/>' }
+					: undefined;
+			},
+		});
+		// Half past midnight in Berlin is still the day before in UTC.
+		expect((await preview(dav, '20310713T223000Z', '20310713T225000Z')).conflicts).toHaveLength(1);
+		expect(await check(dav, '2031-07-13T22:30:00Z', '2031-07-13T22:50:00Z')).toBe(false);
+		expect((await preview(dav, '20310714T223000Z', '20310714T225000Z')).conflicts).toEqual([]);
+		expect(await check(dav, '2031-07-14T22:30:00Z', '2031-07-14T22:50:00Z')).toBe(true);
+	});
+	it.each([
+		['two time zones', ['DTSTART;TZID=Europe/Berlin:20310326T100000', 'DTEND;TZID=America/New_York:20310326T130000']],
+		['a duration in days', ['DTSTART;TZID=Europe/Berlin:20310326T220000', 'DURATION:P1DT2H']],
+		['times without a zone', ['DTSTART:20310326T100000', 'DTEND:20310326T113000']],
+		['whole days', ['DTSTART;VALUE=DATE:20310326', 'DTEND;VALUE=DATE:20310328']],
+		['cancelled dates', ['DTSTART:20310326T090000Z', 'DURATION:PT1H', 'EXDATE:20310402T090000Z', 'EXDATE:20310402T090000Z']],
+	])('agrees on a series with %s across a clock change', (_name, lines) => {
+		const ics = storedEvent('s', ...lines, 'RRULE:FREQ=WEEKLY;COUNT=3');
+		const [from, to] = [new Date('2031-03-01'), new Date('2031-05-01')];
+		const midnight = (date: string) =>
+			date.length > 10 ? Date.parse(date) : +workflowDate(date, tz);
+		for (const host of HOST_ZONES)
+			withTZ(host, () => {
+				const listed = expandCalendarObject(ics, '', '', from, to, tz, true);
+				expect(listed.length).toBeGreaterThan(1);
+				expect(busyWindows(ics, tz, { start: +from, end: +to })).toEqual(
+					listed.map((e) => ({ start: midnight(e.start!), end: midnight(e.end!) })),
+				);
+			});
+	});
+	it('leaves a time without a zone without one', () => {
+		for (const zone of ['UTC', tz]) {
+			const floating = event(2, 'DTSTART:20370327T100000\r\nRRULE:FREQ=DAILY;COUNT=4');
+			const plan = decide(readInvitation(make(floating), zone));
+			const cancel = event(3, 'RECURRENCE-ID:20370328T100000');
+			const next = decide(readInvitation(make(cancel, 'CANCEL'), zone), plan.body);
+			expect(next.body).toMatch(/^DTSTART:20370327T100000\r$/m);
+			expect(next.body).toMatch(/^EXDATE;X-N8N-SEQUENCE=3:20370328T100000\r$/m);
+		}
+	});
+	it('stores the definition of every time zone', () => {
+		expect(basic).toMatch(/BEGIN:VTIMEZONE[^]*TZID:Europe\/Berlin[^]*BEGIN:DAYLIGHT/);
+	});
+	it('ignores the dates of a cancelled series, but not a date that still takes place', () => {
+		const cancelled = series.replace('SUMMARY', 'STATUS:CANCELLED\r\nSUMMARY');
+		expect(starts(make(cancelled + '\r\n' + moved))).toEqual(['03-28T13:30']);
+	});
+	it('asks a person about a time zone that nobody can explain', () => {
+		const unknown = event(0, at.replaceAll('Europe/Berlin', 'Office'));
+		expect(() => inv(unknown)).toThrow('Unresolved invitation time zone');
+	});
+	it('accepts the target calendar in another spelling', async () => {
+		const calendar = 'https://dav.example.org/cal/me%40x/';
+		const dav = calDavServer({ calendars: { [calendar]: 'Me' } });
+		const invitationIcs = make(event());
+		const [plan] = await dav.run('previewInvitation', {
+			calendar: 'https://dav.example.org/cal/me@x',
+			invitationIcs,
+		});
+		expect(plan).toMatchObject({ action: 'create', calendar, status: 'preview' });
+	});
 });

@@ -36,7 +36,8 @@ function propResponse(href, propXml) {
 
 /** Extract DTSTART as an epoch so the REPORT can honour the time-range. */
 function startOf(ics) {
-	const m = /DTSTART[^:\r\n]*:(\d{8})T?(\d{6})?Z?/.exec(ics);
+	// The definition of a time zone before the event has a DTSTART of its own.
+	const m = /BEGIN:VEVENT[^]*?DTSTART[^:\r\n]*:(\d{8})T?(\d{6})?Z?/.exec(ics);
 	if (!m) return 0;
 	const [, d, t = '000000'] = m;
 	return Date.UTC(
@@ -109,6 +110,15 @@ function handle(method, path, body, headers = {}) {
 		if (!store.has(path)) return [404, 'not found'];
 		store.delete(path);
 		return [204, ''];
+	}
+
+	if (method === 'MOVE') {
+		const target = new URL(header('destination')).pathname;
+		if (!store.has(path)) return [404, 'not found'];
+		if (header('overwrite') === 'F' && store.has(target)) return [412, 'already exists'];
+		store.set(target, { ...store.get(path), etag: `"etag-${++etagSeq}"` });
+		store.delete(path);
+		return [201, ''];
 	}
 
 	if (method === 'REPORT') {

@@ -5,21 +5,66 @@ import {
 	ABSOLUTE_URL,
 	type RequestCtx,
 	absoluteUrl,
+	canonicalUrl,
 	SERVER_HREF,
 	davRequest,
 	getFirstPropstat,
 	extractResponses,
 } from './request';
+
+/** What the server says about the account behind the credential. */
+export interface CalDavAccount {
+	/** Collections that hold the calendars. Usually one. */
+	homes: string[];
+	/** The account's own email addresses, the preferred one first. */
+	addresses: string[];
+	name?: string;
+}
+
+const text = (value: any): string => String(value?.['#text'] ?? value ?? '').trim();
+
+/** The href values of a property, which can hold one or several, with or without attributes. */
+function hrefs(property: any): Array<{ href: string; preferred: boolean }> {
+	return [property]
+		.flat()
+		.flatMap((entry) => entry?.href ?? [])
+		.map((entry) => ({ href: text(entry), preferred: entry?.['@_preferred'] === '1' }))
+		.filter(({ href }) => href);
+}
+
+/** Answers that hold for a whole node run, by server and user. */
+function memoize<T>(load: (this: RequestCtx, server: string, user: string) => Promise<T>) {
+	/**
+	 * n8n hands `execute` one context object for the whole node run, so keying on
+	 * it gives exactly "once per execution" and lets the entry be collected when
+	 * the run ends. Without this, discovery — a chain of up to six PROPFINDs —
+	 * repeated for every input item, and again inside resolveDefaultCalendar.
+	 */
+	const cache = new WeakMap<object, Map<string, Promise<T>>>();
+	return function (this: RequestCtx, server: string, user: string): Promise<T> {
+		const perContext = cache.get(this) ?? new Map<string, Promise<T>>();
+		cache.set(this, perContext);
+		const key = `${server}\n${user}`;
+		let pending = perContext.get(key);
+		if (!pending) {
+			perContext.set(key, (pending = load.call(this, server, user)));
+			// A transient failure must not poison the rest of the run.
+			pending.catch(() => perContext.delete(key));
+		}
+		return pending;
+	};
+}
+
 /**
  * Best-effort discovery of the user's calendar-home-set. Walks the RFC 6764
  * well-known chain, then falls back to provider-conventional paths.
  * Every step is debug-logged so misconfigurations are traceable.
  */
-export async function discoverCalendarHome(
+async function loadAccount(
 	this: RequestCtx,
 	serverUrl: string,
 	username: string,
-): Promise<string> {
+): Promise<CalDavAccount> {
 	const base = serverUrl.replace(/\/$/, '');
 	const logger = (this as IExecuteFunctions).logger;
 
@@ -27,15 +72,15 @@ export async function discoverCalendarHome(
 <d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>`;
 	const homeBody = `<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-  <d:prop><c:calendar-home-set/></d:prop>
+  <d:prop><c:calendar-home-set/><c:calendar-user-address-set/><d:displayname/></d:prop>
 </d:propfind>`;
 
 	const tryPrincipal = async (url: string): Promise<string | null> => {
 		try {
 			const resp = await davRequest.call(this, 'PROPFIND', url, principalBody, { Depth: '0' });
 			for (const r of extractResponses(resp.body)) {
-				const href = getFirstPropstat(r)?.prop?.['current-user-principal']?.href;
-				if (href) return absoluteUrl(href, serverUrl, SERVER_HREF);
+				const [principal] = hrefs(getFirstPropstat(r)?.prop?.['current-user-principal']);
+				if (principal) return absoluteUrl(principal.href, url, SERVER_HREF);
 			}
 		} catch (e) {
 			logger?.debug(`[CalDAV] principal probe failed: ${calendarDiagnostic(e).cause}`);
@@ -43,15 +88,24 @@ export async function discoverCalendarHome(
 		return null;
 	};
 
-	const tryHome = async (url: string): Promise<string | null> => {
+	const tryHome = async (url: string): Promise<CalDavAccount | null> => {
 		try {
 			const resp = await davRequest.call(this, 'PROPFIND', url, homeBody, { Depth: '0' });
 			for (const r of extractResponses(resp.body)) {
-				const href = getFirstPropstat(r)?.prop?.['calendar-home-set']?.href;
-				if (href) {
-					const home = absoluteUrl(href, serverUrl, SERVER_HREF);
-					return home.endsWith('/') ? home : `${home}/`;
-				}
+				const prop = getFirstPropstat(r)?.prop;
+				const homes = hrefs(prop?.['calendar-home-set']).map(({ href }) =>
+					absoluteUrl(href, url, SERVER_HREF).replace(/\/*$/, '/'),
+				);
+				if (!homes.length) continue;
+				const addresses = hrefs(prop?.['calendar-user-address-set'])
+					.filter(({ href }) => /^mailto:.+@/i.test(href))
+					.sort((a, b) => Number(b.preferred) - Number(a.preferred))
+					.map(({ href }) => href.slice('mailto:'.length));
+				return {
+					homes: [...new Set(homes)],
+					addresses,
+					name: text(prop?.displayname) || undefined,
+				};
 			}
 		} catch (e) {
 			logger?.debug(`[CalDAV] home probe failed: ${calendarDiagnostic(e).cause}`);
@@ -71,38 +125,38 @@ export async function discoverCalendarHome(
 		principalUrl = await tryPrincipal(`${base}/`);
 	}
 
-	// Step 3: principal -> calendar-home-set
-	if (principalUrl) {
-		logger?.debug('[CalDAV] discover step 3: principal home-set');
-		const home = await tryHome(principalUrl);
-		if (home) {
+	const user = encodeURIComponent(username);
+	const principals = [
+		// Step 3: principal -> calendar-home-set
+		principalUrl,
+		// Step 4: conventional principals path, without "/users/" segment
+		`${base}/principals/${user}/`,
+		// Step 5: legacy /principals/users/ (CalendarServer/DAViCal convention)
+		`${base}/principals/users/${user}/`,
+	];
+	for (const [i, url] of principals.entries()) {
+		if (!url) continue;
+		logger?.debug(`[CalDAV] discover step ${i + 3}: home-set of a principal`);
+		const account = await tryHome(url);
+		if (account) {
 			logger?.debug('[CalDAV] calendar-home-set found');
-			return home;
+			return account;
 		}
 	}
 
-	// Step 4: conventional principals path, without "/users/" segment
-	const altPrincipal = `${base}/principals/${encodeURIComponent(username)}/`;
-	logger?.debug('[CalDAV] discover step 4: fallback principal');
-	const altHome = await tryHome(altPrincipal);
-	if (altHome) return altHome;
-
-	// Step 5: legacy /principals/users/ (CalendarServer/DAViCal convention)
-	const legacyPrincipal = `${base}/principals/users/${encodeURIComponent(username)}/`;
-	logger?.debug('[CalDAV] discover step 5: legacy principal');
-	const legacyHome = await tryHome(legacyPrincipal);
-	if (legacyHome) return legacyHome;
-
 	// Step 6: last-resort conventional calendars path
-	const fallback = `${base}/calendars/${encodeURIComponent(username)}/`;
 	logger?.debug('[CalDAV] discover step 6: last-resort home');
-	return fallback;
+	return { homes: [`${base}/calendars/${user}/`], addresses: [] };
 }
+
+export const discoverAccount = memoize(loadAccount);
 
 /**
  * Resolve the credential's "Default Calendar" hint into a concrete URL.
  * The hint can be a full URL, a UUID fragment, or a display-name substring
- * (case-insensitive). Throws if the hint is empty, unmatched, or ambiguous.
+ * (case-insensitive). A calendar with exactly this name or folder wins over
+ * others that only contain it. Throws if the hint is empty, unmatched, or
+ * ambiguous.
  */
 export async function resolveDefaultCalendar(
 	this: RequestCtx,
@@ -122,9 +176,14 @@ export async function resolveDefaultCalendar(
 	}
 	const calendars = await discoverCalendars.call(this, serverUrl, username);
 	const lower = hint.toLowerCase();
-	const matches = calendars.filter(
-		(c) => c.url.toLowerCase().includes(lower) || c.displayName.toLowerCase().includes(lower),
-	);
+	const name = (c: CalDavCalendar) => c.displayName.toLowerCase();
+	const folder = (c: CalDavCalendar) => c.url.toLowerCase().split('/').filter(Boolean).pop();
+	const matches =
+		[
+			calendars.filter((c) => name(c) === lower),
+			calendars.filter((c) => folder(c) === encodeURIComponent(hint).toLowerCase()),
+			calendars.filter((c) => c.url.toLowerCase().includes(lower) || name(c).includes(lower)),
+		].find((list) => list.length) ?? [];
 	if (matches.length === 0) {
 		throw new Error(
 			`Default Calendar hint "${hint}" did not match any calendar. Available: ${calendars.map((c) => c.displayName).join(', ')}`,
@@ -188,12 +247,6 @@ function parsePatterns(input: string | undefined): Array<(value: string) => bool
 }
 
 /**
- * List all calendar collections under calendar-home-set. We filter on
- * resourcetype containing <c:calendar/> so subscribed feeds or principals
- * don't leak into the dropdown. Then apply the user's allow/block lists
- * from the credential (allow-list first, block-list always wins).
- */
-/**
  * Whether the account lacks write access to a collection, from the DAV
  * current-user-privilege-set the listing asked for.
  *
@@ -213,42 +266,17 @@ function readOnlyFromPrivileges(prop: any): boolean | undefined {
 }
 
 /**
- * Per-execution memo for the calendar list.
- *
- * n8n hands `execute` one context object for the whole node run, so keying on
- * it gives exactly "once per execution" and lets the entry be collected when
- * the run ends. Without this, discovery — a chain of up to six PROPFINDs —
- * repeated for every input item, and again inside resolveDefaultCalendar.
+ * List all calendar collections under calendar-home-set. We filter on
+ * resourcetype containing <c:calendar/> so subscribed feeds or principals
+ * don't leak into the dropdown. Then apply the user's allow/block lists
+ * from the credential (allow-list first, block-list always wins).
  */
-const calendarListCache = new WeakMap<object, Map<string, Promise<CalDavCalendar[]>>>();
-
-export async function discoverCalendars(
+async function loadCalendars(
 	this: RequestCtx,
 	serverUrl: string,
 	username: string,
 ): Promise<CalDavCalendar[]> {
-	let perContext = calendarListCache.get(this);
-	if (!perContext) {
-		perContext = new Map();
-		calendarListCache.set(this, perContext);
-	}
-	const key = `${serverUrl}\n${username}`;
-	const cached = perContext.get(key);
-	if (cached) return cached;
-
-	const pending = discoverCalendarsUncached.call(this, serverUrl, username);
-	perContext.set(key, pending);
-	// A transient failure must not poison the rest of the run.
-	pending.catch(() => perContext.delete(key));
-	return pending;
-}
-
-async function discoverCalendarsUncached(
-	this: RequestCtx,
-	serverUrl: string,
-	username: string,
-): Promise<CalDavCalendar[]> {
-	const home = await discoverCalendarHome.call(this, serverUrl, username);
+	const { homes } = await discoverAccount.call(this, serverUrl, username);
 	// current-user-privilege-set rides along on the listing we already make, so
 	// knowing which calendars are writable costs no extra request.
 	const body = `<?xml version="1.0" encoding="utf-8"?>
@@ -261,25 +289,24 @@ async function discoverCalendarsUncached(
     <ic:calendar-color/>
   </d:prop>
 </d:propfind>`;
-	const resp = await davRequest.call(this, 'PROPFIND', home, body, { Depth: '1' });
-	const responses = extractResponses(resp.body);
-	const calendars: CalDavCalendar[] = [];
-	for (const r of responses) {
-		const href = r.href;
-		if (!href) continue;
-		const ps = getFirstPropstat(r);
-		const prop = ps?.prop;
-		const rt = prop?.resourcetype;
-		if (!rt || rt.calendar === undefined) continue;
-		const display = prop?.displayname;
-		const displayName = typeof display === 'string' ? display : (display?.['#text'] ?? href);
-		calendars.push({
-			url: absoluteUrl(href, serverUrl, SERVER_HREF),
-			displayName: String(displayName).trim() || href,
-			color: prop?.['calendar-color'],
-			ctag: prop?.['getctag'],
-			readOnly: readOnlyFromPrivileges(prop),
-		});
+	const calendars = new Map<string, CalDavCalendar>();
+	for (const home of homes) {
+		const resp = await davRequest.call(this, 'PROPFIND', home, body, { Depth: '1' });
+		for (const r of extractResponses(resp.body)) {
+			const href = text(r.href);
+			if (!href) continue;
+			const prop = getFirstPropstat(r)?.prop;
+			const rt = prop?.resourcetype;
+			if (!rt || rt.calendar === undefined) continue;
+			const url = absoluteUrl(href, home, SERVER_HREF);
+			calendars.set(canonicalUrl(url), {
+				url,
+				displayName: text(prop?.displayname) || href,
+				color: prop?.['calendar-color'],
+				ctag: prop?.['getctag'],
+				readOnly: readOnlyFromPrivileges(prop),
+			});
+		}
 	}
 
 	// Apply allow/block filters from the credential.
@@ -296,7 +323,7 @@ async function discoverCalendarsUncached(
 	// can target a specific calendar by UUID when names collide.
 	const matchesAny = (matchers: Array<(name: string) => boolean>, c: CalDavCalendar) =>
 		matchers.some((m) => m(c.displayName) || m(c.url));
-	const filtered = calendars.filter((c) => {
+	return [...calendars.values()].filter((c) => {
 		if (allow.length && !matchesAny(allow, c)) {
 			logger?.debug('[CalDAV] calendar hidden by allow-list');
 			return false;
@@ -307,5 +334,6 @@ async function discoverCalendarsUncached(
 		}
 		return true;
 	});
-	return filtered;
 }
+
+export const discoverCalendars = memoize(loadCalendars);

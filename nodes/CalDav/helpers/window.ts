@@ -17,9 +17,10 @@ function readWindowBound(
 	itemIndex: number,
 	parameter: string,
 	label: string,
+	zone: string,
 ): Date {
 	const raw = this.getNodeParameter(parameter, itemIndex) as string;
-	const parsed = workflowDate(raw, this.getTimezone());
+	const parsed = workflowDate(raw, zone);
 	if (Number.isNaN(parsed.getTime())) {
 		throw new NodeOperationError(this.getNode(), `${label} is not a valid date: "${raw}"`, {
 			itemIndex,
@@ -35,11 +36,14 @@ function readWindowBound(
  * Get Many, Get Next and Search differ only in those two things, and they differ
  * in exactly the same way whether the events come from a CalDAV server or from a
  * subscribed feed — so both resources read their window here.
+ *
+ * `zone` is the one a date without an offset is meant in.
  */
 export function readWindow(
 	this: IExecuteFunctions,
 	itemIndex: number,
 	operation: string,
+	zone: string,
 ): { rangeStart: Date; rangeEnd: Date; accept?: (event: CalDavEvent) => boolean } {
 	if (operation === 'getNext') {
 		const lookaheadDays = this.getNodeParameter('lookaheadDays', itemIndex, 30) as number;
@@ -58,7 +62,7 @@ export function readWindow(
 		const rangeEnd = new Date(rangeStart.getTime() + lookaheadDays * 24 * 60 * 60 * 1000);
 		// A series can start before "now" and still have an occurrence inside the
 		// window; only drop the ones already past.
-		const today = localDateString(rangeStart, this.getTimezone());
+		const today = localDateString(rangeStart, zone);
 		return {
 			rangeStart,
 			rangeEnd,
@@ -74,13 +78,10 @@ export function readWindow(
 	const { rangeStart, rangeEnd } =
 		range === 'custom'
 			? {
-					rangeStart: readWindowBound.call(this, itemIndex, 'timeMin', 'Time Min'),
-					rangeEnd: readWindowBound.call(this, itemIndex, 'timeMax', 'Time Max'),
+					rangeStart: readWindowBound.call(this, itemIndex, 'timeMin', 'Time Min', zone),
+					rangeEnd: readWindowBound.call(this, itemIndex, 'timeMax', 'Time Max', zone),
 				}
-			: relativeWindow(
-					range,
-					String(this.getNodeParameter('slotTimezone', itemIndex, '') || this.getTimezone()),
-				);
+			: relativeWindow(range, zone);
 	// An inverted or empty window is silently answered with an empty result by
 	// the server, which reads as "no events" rather than as the mistake it is.
 	if (rangeEnd.getTime() <= rangeStart.getTime()) {

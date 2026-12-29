@@ -6,12 +6,16 @@ import type {
 	INodeProperties,
 } from 'n8n-workflow';
 
+const DEFAULT_TIMEOUT = 60;
+
 export class CalDavApi implements ICredentialType {
 	name = 'calDavApi';
 
 	displayName = 'CalDAV API';
 
 	documentationUrl = 'https://github.com/daisytwo/n8n-nodes-caldav-pro';
+
+	icon = 'file:../nodes/CalDav/calDav.svg' as const;
 
 	properties: INodeProperties[] = [
 		{
@@ -71,11 +75,29 @@ export class CalDavApi implements ICredentialType {
 			description:
 				'Optional. Comma-separated list of calendars to EXCLUDE. Useful for hiding subscribed feeds, holidays, school terms, or specific shared calendars. Each entry matches against the display name AND URL — paste a UUID fragment to block one specific calendar even when its name duplicates another. Block-list applies AFTER the allow-list (block always wins). Wrap in slashes for regex, e.g. "/feiertag/i".',
 		},
+		{
+			displayName: 'Timeout (Seconds)',
+			name: 'timeout',
+			type: 'number',
+			typeOptions: { minValue: 1, maxValue: 300 },
+			default: DEFAULT_TIMEOUT,
+			description:
+				'How long to wait for one answer from the server. Raise it if a large calendar needs longer. The CalDAV Trigger waits 35 seconds at most, because n8n stops it after 45.',
+		},
+		{
+			displayName: 'Ignore SSL Issues (Insecure)',
+			name: 'ignoreSSLIssues',
+			type: 'boolean',
+			default: false,
+			description:
+				'Whether to connect even if the certificate of the server is not trusted. Use this only for your own server with a self-signed certificate, because somebody in between could then read your password.',
+		},
 	];
 
 	/**
 	 * Inject HTTP Basic auth into every outgoing request made via
-	 * this.helpers.httpRequestWithAuthentication.
+	 * this.helpers.httpRequestWithAuthentication, together with the connection
+	 * settings. Credentials saved by an earlier version do not have those.
 	 */
 	async authenticate(
 		credentials: ICredentialDataDecryptedObject,
@@ -88,6 +110,10 @@ export class CalDavApi implements ICredentialType {
 			...(requestOptions.headers ?? {}),
 			Authorization: `Basic ${token}`,
 		};
+		const seconds = Number(credentials.timeout);
+		const limit = (seconds > 0 ? seconds : DEFAULT_TIMEOUT) * 1000;
+		requestOptions.timeout = Math.min(requestOptions.timeout ?? limit, limit);
+		if (credentials.ignoreSSLIssues === true) requestOptions.skipSslCertificateValidation = true;
 		return requestOptions;
 	}
 
@@ -100,6 +126,7 @@ export class CalDavApi implements ICredentialType {
 		request: {
 			method: 'PROPFIND' as any,
 			url: '={{$credentials.serverUrl.replace(/\\/$/, "")}}/',
+			skipSslCertificateValidation: '={{$credentials.ignoreSSLIssues}}',
 			headers: {
 				Depth: '0',
 				'Content-Type': 'application/xml; charset=utf-8',

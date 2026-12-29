@@ -39,11 +39,29 @@ export interface CalDavEvent {
 	 */
 	recurrenceId?: string;
 	attendees?: string[];
+	/** The same attendees with their answers. */
+	attendeeDetails?: CalDavAttendee[];
+	organizer?: CalDavPerson;
+	/** A negative number is after the start, such as -540 for 9:00 on an all-day event. */
 	reminders?: Array<{ minutesBefore: number; action: string }>;
 	raw?: string;
 	status?: string;
 	transparency?: string;
+	categories?: string[];
 	attachments?: string[];
+}
+
+export interface CalDavPerson {
+	email: string;
+	name?: string;
+}
+
+export interface CalDavAttendee extends CalDavPerson {
+	/** NEEDS-ACTION, ACCEPTED, DECLINED or TENTATIVE. */
+	response: string;
+	role?: string;
+	/** What the server reports about the delivery of the invitation, such as "1.2" for delivered. */
+	scheduleStatus?: string;
 }
 
 export interface EventReminder {

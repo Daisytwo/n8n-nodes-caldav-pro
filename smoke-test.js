@@ -460,13 +460,34 @@ async function main() {
 		const moveSource = await rawRequest('GET', seedUrl, undefined, { Accept: 'text/calendar' });
 		const moveEtag = (moveSource.headers.etag || '').replace(/"/g, '');
 		const movedUrl = `${tUrl}${encodeURIComponent(uid)}.ics`;
-		const moveResp = await put(movedUrl, moveSource.body, { 'If-None-Match': '*' });
-		check(`copy to target accepted (${moveResp.statusCode})`, moveResp.statusCode < 300, moveResp.body.slice(0, 120));
+		const condition = moveEtag ? { 'If-Match': `"${moveEtag}"` } : {};
+		// The same request that the node sends. A server that supports it does not
+		// cancel the meeting, which copying and deleting would.
+		let moveResp = await rawRequest('MOVE', seedUrl, undefined, {
+			Destination: movedUrl,
+			Overwrite: 'F',
+			'Schedule-Reply': 'F',
+			...condition,
+		});
+		const supported = moveResp.statusCode < 300;
+		if (supported) {
+			created.add(movedUrl);
+			created.delete(seedUrl);
+			check(`moved by the server (${moveResp.statusCode})`, true);
+		} else {
+			notes.push(
+				`This server does not support MOVE (HTTP ${moveResp.statusCode}). The node copies the event and deletes the original instead.`,
+			);
+			moveResp = await put(movedUrl, moveSource.body, { 'If-None-Match': '*' });
+			check(`copy to target accepted (${moveResp.statusCode})`, moveResp.statusCode < 300, moveResp.body.slice(0, 120));
+		}
 		// Only remove the original once the copy is known to exist. Deleting
 		// unconditionally destroys the event when the target rejects the write.
 		if (moveResp.statusCode < 300) {
-			const delResp = await remove(seedUrl, moveEtag ? { 'If-Match': `"${moveEtag}"` } : undefined);
-			check(`source removed (${delResp.statusCode})`, delResp.statusCode < 300);
+			if (!supported) {
+				const delResp = await remove(seedUrl, condition);
+				check(`source removed (${delResp.statusCode})`, delResp.statusCode < 300);
+			}
 			const onTarget = (await report(tUrl, now, new Date(now.getTime() + 7 * DAY))).some((e) => e.uid === uid);
 			const onSource = (await report(sUrl, now, new Date(now.getTime() + 7 * DAY))).some((e) => e.uid === uid);
 			check('present on target', onTarget);

@@ -51,6 +51,12 @@ export default [
 		files: ['nodes/**/*.ts'],
 		plugins,
 		languageOptions: typescript,
-		rules: n8nPlugin.configs.nodes.rules,
+		rules: {
+			...n8nPlugin.configs.nodes.rules,
+			// Both want the text 'main'. n8n's own configuration turns them off as
+			// well, because its newer rules demand NodeConnectionTypes.Main.
+			'n8n-nodes-base/node-class-description-inputs-wrong-regular-node': 'off',
+			'n8n-nodes-base/node-class-description-outputs-wrong': 'off',
+		},
 	},
 ];
