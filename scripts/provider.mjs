@@ -11,8 +11,12 @@ const username = 'fixture';
 const password = process.env.TEST_DAV_PASSWORD || 'local-fixture';
 const home = serverUrl + (next ? 'calendars/' : '') + username + '/';
 const credentials = { username, password, serverUrl };
+/** An event for which the server cannot do everything: no MOVE, no DELETE, no ETag for a copy. */
+let stuck;
 const request = async (_name, { method, url, body, headers }) => {
 	assert.equal(new URL(url).origin, origin);
+	if (stuck === url && ['MOVE', 'DELETE'].includes(method))
+		return { statusCode: method === 'MOVE' ? 405 : 403, headers: {}, body: '' };
 	const r = await fetch(url, {
 		method,
 		headers: {
@@ -24,7 +28,9 @@ const request = async (_name, { method, url, body, headers }) => {
 	});
 	const data = await r.text();
 	if (r.status >= 400) console.log(method, r.status, data.slice(0, 200));
-	return { statusCode: r.status, headers: Object.fromEntries(r.headers), body: data };
+	const { etag, ...answer } = Object.fromEntries(r.headers);
+	if (etag && !(stuck && method === 'PUT')) answer.etag = etag;
+	return { statusCode: r.status, headers: answer, body: data };
 };
 const calendars = [];
 const state = {};
@@ -385,6 +391,14 @@ try {
 	);
 	console.log('Unchanged update, calendar check and move with all properties OK');
 
+	stuck = there.eventUrl;
+	const back = { ...there, targetCalendar: calendars[0] };
+	await assert.rejects(run('move', back), /nothing has changed/);
+	stuck = undefined;
+	assert.deepEqual(await listed(calendars[0], answered), []);
+	assert.equal((await listed(calendars[1], answered)).length, 1);
+	console.log('Copy taken back after a refused deletion OK');
+
 	const [fair] = await run('create', {
 		summary: 'Fair',
 		start: '2027-06-20',
@@ -427,6 +441,42 @@ try {
 	await run('complete', { resource: 'task', taskUrl: bill.url });
 	assert.ok(!(await run('list', { ...chore, taskStatus: 'open' })).some((t) => t.uid === bill.uid));
 	console.log('Task description, priority, status filter and removed due date OK');
+
+	// An iPhone stores a reminder with the same moment as start, due date and alarm.
+	const reminder = { resource: 'task', taskUrl: calendars[0] + randomUUID() + '.ics' };
+	const phone = await request('', {
+		method: 'PUT',
+		url: reminder.taskUrl,
+		headers: { 'Content-Type': 'text/calendar', 'If-None-Match': '*' },
+		body: [
+			'BEGIN:VCALENDAR',
+			'VERSION:2.0',
+			'PRODID:-//Test//EN',
+			'BEGIN:VTODO',
+			'UID:' + randomUUID(),
+			'DTSTAMP:20260915T100000Z',
+			'DTSTART;TZID=Europe/Berlin:20270611T140000',
+			'DUE;TZID=Europe/Berlin:20270611T140000',
+			'SUMMARY:Call',
+			'BEGIN:VALARM',
+			'ACTION:DISPLAY',
+			'DESCRIPTION:Reminder',
+			'TRIGGER;VALUE=DATE-TIME:20270611T120000Z',
+			'END:VALARM',
+			'END:VTODO',
+			'END:VCALENDAR',
+			'',
+		].join('\r\n'),
+	});
+	assert.equal(phone.statusCode, 201);
+	for (const due of ['2027-06-11T14:00:00', '2027-06-12T09:00:00', '2027-06-10'])
+		await run('edit', { ...reminder, due, taskTitle: 'Call ' + due });
+	const [call] = (await run('list', reminder)).filter(({ url }) => url === reminder.taskUrl);
+	const moment = '2027-06-10T07:00:00.000Z';
+	assert.deepEqual([call.start, call.due], [moment, moment]);
+	const { body: rings } = await request('', { method: 'GET', url: reminder.taskUrl });
+	assert.match(String(rings), /TRIGGER;VALUE=DATE-TIME:20270610T070000Z/);
+	console.log('Reminder of an iPhone moves with its start and alarm OK');
 } finally {
 	for (const url of calendars)
 		assert.ok((await request('', { method: 'DELETE', url })).statusCode < 300);

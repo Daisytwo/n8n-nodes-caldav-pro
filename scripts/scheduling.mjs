@@ -7,10 +7,14 @@ const serverUrl = 'http://127.0.0.1:8098/dav/';
 const password = process.env.TEST_DAV_PASSWORD;
 const log = process.env.SABRE_DATA + '/mail.log';
 
+/** Whether the server moves events itself. If not, the node copies and deletes them. */
+let serverMoves = true;
+
 /** Run the node with the account of one person. */
 function account(username) {
 	const home = `${serverUrl}calendars/${username}/`;
 	const request = async (_name, { method, url, body, headers }) => {
+		if (method === 'MOVE' && !serverMoves) return { statusCode: 405, headers: {}, body: '' };
 		const response = await fetch(url, {
 			method,
 			headers: { ...headers, Authorization: 'Basic ' + btoa(`${username}:${password}`) },
@@ -104,10 +108,23 @@ await expectMail([], 'New time without notice', () =>
 	}),
 );
 await expectMail([], 'Duplicate', () => owner.run('duplicate', { ...here, ...elsewhere }));
-const [moved] = await expectMail([], 'Move', () => owner.run('move', { ...here, ...elsewhere }));
-const there = { calendar: elsewhere.targetCalendar, eventUrl: moved.newUrl };
-const [kept] = await owner.run('get', there);
-assert.deepEqual([kept.uid, kept.attendees], [created.uid, [visitor]]);
+let there = here;
+for (const [title, name, byServer] of [
+	['Move', 'private', true],
+	['Move by copying', 'work', false],
+	['Move by copying once more', 'private', false],
+]) {
+	serverMoves = byServer;
+	const targetCalendar = `${owner.home}${name}/`;
+	const [moved] = await expectMail([], title, () =>
+		owner.run('move', { ...there, targetCalendar }),
+	);
+	there = { calendar: targetCalendar, eventUrl: moved.newUrl };
+	const [kept] = await owner.run('get', there);
+	assert.deepEqual([kept.uid, kept.attendees], [created.uid, [visitor]]);
+	assert.deepEqual(kept.attendeeDetails, created.attendeeDetails);
+}
+serverMoves = true;
 const [backup] = await owner.run('export', there);
 await expectMail([`CANCEL ${visitor}`], 'Delete', () => owner.run('delete', there));
 await expectMail([], 'Import a backup', () => owner.run('import', { ics: backup.ics }));
@@ -136,19 +153,51 @@ const [shared] = await expectMail([], 'Invite somebody with an account', () =>
 		},
 	}),
 );
-const answer = async () =>
-	(await owner.run('get', { eventUrl: shared.url }))[0].attendeeDetails[0].response;
+let original = { eventUrl: shared.url };
 const calendars = await guest.run('getAll', { resource: 'calendar' });
-const received = (
-	await Promise.all(calendars.map(({ url }) => guest.run('getAll', { ...window, calendar: url })))
-)
-	.flat()
-	.find(({ uid }) => uid === shared.uid);
-assert.ok(received, 'The invitation has arrived');
-const own = { calendar: received.calendarUrl, eventUrl: received.url };
-await guest.run('respond', { ...own, attendeeEmail: 'guest@example.test', response: 'ACCEPTED' });
-assert.equal(await answer(), 'ACCEPTED');
-const target = calendars.find((c) => !c.readOnly && c.url !== received.calendarUrl).url;
-await guest.run('move', { ...own, targetCalendar: target });
-assert.equal(await answer(), 'ACCEPTED');
-console.log('OK  An accepted invitation stays accepted when it is moved');
+/** The invitation, wherever the guest keeps it. */
+const invitation = async () => {
+	const lists = calendars.map(({ url }) => guest.run('getAll', { ...window, calendar: url }));
+	const found = (await Promise.all(lists)).flat().filter(({ uid }) => uid === shared.uid);
+	assert.equal(found.length, 1, 'The guest has the meeting once');
+	return found[0];
+};
+const at = ({ calendarUrl, url }) => ({ calendar: calendarUrl, eventUrl: url });
+/** Both people still have the meeting, and both see that the guest has accepted. */
+const isAccepted = async () => {
+	const theirs = await invitation();
+	const [mine] = await owner.run('get', original);
+	for (const { attendeeDetails, status } of [mine, theirs]) {
+		assert.equal(attendeeDetails[0].response, 'ACCEPTED');
+		assert.notEqual(status, 'CANCELLED');
+	}
+	assert.equal(theirs.start, mine.start);
+};
+await guest.run('respond', {
+	...at(await invitation()),
+	attendeeEmail: 'guest@example.test',
+	response: 'ACCEPTED',
+});
+await isAccepted();
+for (const [title, name, byServer] of [
+	['is moved', 'private', true],
+	['is copied and deleted', 'work', false],
+]) {
+	serverMoves = byServer;
+	const targetCalendar = `${owner.home}${name}/`;
+	await expectMail([], `The guest stays invited when the meeting ${title}`, async () => {
+		const [{ newUrl }] = await owner.run('move', { ...original, targetCalendar });
+		original = { calendar: targetCalendar, eventUrl: newUrl };
+	});
+	await isAccepted();
+	await expectMail([], `The guest stays accepted when the invitation ${title}`, async () => {
+		const { calendarUrl, url } = await invitation();
+		const target = calendars.find((c) => !c.readOnly && c.url !== calendarUrl).url;
+		await guest.run('move', { calendar: calendarUrl, eventUrl: url, targetCalendar: target });
+	});
+	await isAccepted();
+}
+await expectMail([], 'A new time still reaches the guest', () =>
+	owner.run('update', { ...original, ...later }),
+);
+assert.equal((await invitation()).start, (await owner.run('get', original))[0].start);

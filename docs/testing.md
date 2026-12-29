@@ -36,6 +36,8 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 | Refuse an Event URL from another calendar (node version 3) | Passed | Passed |
 | Store categories, status, free time and reminders after the start | Passed | Passed |
 | Store a task with description and priority, filter by status, remove the due date | Passed | Passed |
+| Move a reminder of an iPhone with its start and alarm | Passed | Passed |
+| Take a copy back if the server cannot move and refuses to delete the original | Passed | Passed |
 
 ## Invitations
 
@@ -50,7 +52,8 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 | Update that changes nothing | None |
 | Move or duplicate an event, move one date of a series, import a backup | None |
 | Delete | One cancellation |
-| Move an accepted invitation to another calendar | None, and it stays accepted |
+| Move a meeting or an accepted invitation, also on a server without MOVE | None, and it stays accepted |
+| Change the time after these moves | One update, which finds the moved invitation |
 
 ## Update in n8n
 
@@ -58,11 +61,13 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 
 ## Reading compared with another library
 
-Random series were stored on sabre/dav and expanded by the server and by the node. Of 1,896 series with a rule, 7 differed, all with an event that lasts across a clock change. There the node follows RFC 5545, where such an event keeps its exact duration. Of 2,100 series with cancelled and moved dates, none differed. Series that combine a rule with additional dates could not be compared, because the server ignores the rule. Generated VTIMEZONE definitions were read back with Python's dateutil for all 418 time zones without a difference.
+Random series were stored on sabre/dav and expanded by the server and by the node. Of 1,896 series with a rule, 7 differed, all with an event that lasts across a clock change. There the node follows RFC 5545, where such an event keeps its exact duration. Of 2,100 series with cancelled and moved dates, none differed. Series that combine a rule with additional dates could not be compared there, because the server ignores the rule. Instead, 3,000 series with additional dates, some of them with a length of their own or in another zone, were compared with the Python library recurring-ical-events. 12 differed. In 7, the event lasts across a clock change. In 5, the library mixed up two dates with the same local time in different zones, or two different lengths were given for the same date. Generated VTIMEZONE definitions were read back with Python's dateutil for all 418 time zones without a difference.
 
 ## Requests of the trigger
 
 The automated batch test counts four requests for 300 changed events on a simulated server with sync and multiget support, and two for the first poll of a calendar with 3,000 events. Another test covers individual reads when the server declines multiget. Actual request counts depend on server support.
+
+[`test/triggerModel.test.ts`](../test/triggerModel.test.ts) lets events come, change and go at random while the server refuses requests, cuts off lists or withholds single events. The trigger must never report a deletion that did not happen, and in the end it has to know exactly what is in the calendar.
 
 ## Earlier manual tests
 
