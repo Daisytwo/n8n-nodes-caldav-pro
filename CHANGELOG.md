@@ -6,6 +6,51 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Check two things before you update. Dates that are not ISO 8601, such as 04.05.2027, now stop with an error instead of ending up on another day. New nodes use version 3, in which Event URL has to belong to the selected calendar. Existing nodes keep their version.
+
+### Added
+
+- **Send Invitations** in Additional Fields lets the server invite attendees, or keeps it from notifying anybody. The sender is the address that the server lists for the account, or the one in **Organizer Email**. Until now, attendees were stored without an organizer, and servers such as Nextcloud invited nobody.
+- **Show As, Status and Categories** can be set. Reads also return the organizer and, in `attendeeDetails`, the answer of every attendee.
+- **Import ICS reads files with several events** and files with METHOD:PUBLISH, such as a calendar backup. It returns one item per event.
+- **Tasks have a description and a priority.** The list can be limited to open or completed tasks, and a due date can be removed.
+- **Reminders can come after the start.** -540 minutes before means 9:00 on an all-day event. Such reminders were shown as 0 before.
+- **The CalDAV credential has a timeout and an option for self-signed certificates.** The ICS Feed credential can be tested.
+- **Require Strong ETag** stops Update, Delete, Move and Respond if the server could not notice a change made at the same time.
+- **Events are stored with the definition of their time zone (VTIMEZONE)**, as RFC 5545 demands.
+
+### Changed
+
+- **Node version 3.** Event URL has to belong to the selected calendar, and to the event in Event UID if both are given. An agent could reach every calendar of the account before. An added but empty Attendees or Reminders field clears the list on Update, as its description promised. Versions 1 and 2 keep their behavior, except that no Event URL can lead to a calendar that the credential hides.
+- **Only dates with a single meaning are accepted.** 04.05.2027 was read as 5 April, and 31 April became 1 May. `DateTime.fromFormat($json.date, 'dd.MM.yyyy')` converts other formats.
+- **An update that changes nothing is not sent.** It raised the revision each time, which could notify attendees and start triggers. The result says `updated: false` and `unchanged: true`.
+- **A series is expanded up to 10,000 dates**, and the result says if there are more. It was silently cut off after 1,000.
+- **A request ends after 60 seconds** instead of 300. The credential can change that. The trigger waits 35 seconds, because n8n stops it after 45.
+- **A manual run of the trigger shows up to ten events** instead of the whole calendar.
+- **Default Calendar prefers the calendar with exactly this name** over others that only contain it.
+
+### Fixed
+
+- **Move no longer cancels a meeting.** The event was copied and deleted. On Nextcloud, all attendees got a cancellation, and moving an accepted invitation declined it. The server now moves the event itself. Where it cannot, nobody is notified, and the copy is removed if the original cannot be deleted. Duplicate and Import do not notify anybody either.
+- **The last date of a series is no longer missing.** It was left out if the series ends at a time in UTC and the event has no time zone definition, as many programs write it.
+- **Cancelled dates stay cancelled.** A repeated or outdated exception brought them back.
+- **A series with additional dates keeps its first date**, and no date is listed twice. A series that ends before it starts still has its first date.
+- **Hourly and other frequent series that began years ago are found.** The node gave up before it reached the present. Reading old daily series is also about 100 times faster.
+- **A time without a zone no longer depends on the computer that runs n8n.** It counts in the zone that the calendar names, or else in the workflow zone.
+- **The hour that occurs twice in autumn is the first one**, and a duration in hours is exact when the clocks change.
+- **Calendars on iCloud are no longer refused.** They are on another host than the Server URL. The password is still sent to no other host.
+- **All calendars are found if an account has several places for them.** Servers such as SOGo write characters like ä as numbers, which the node now reads in names and events.
+- **Invitations to a single date of a series can be changed, answered, exported and deleted.**
+- **The recurrence rule is checked.** A typing error could create an endless series or one that ended before it began. A last date such as UNTIL=2027-04-30 is stored in the form that calendar apps expect.
+- **Preview Invitation finds the same conflicts as Check Availability**, also for all-day events shortly after midnight.
+- **Availability reads Time Min and Time Max in the selected time zone.**
+- **The preview of a deletion shows the chosen date** with its own time and title.
+- **The due date of a task fits its start.** It replaces a duration, has no time if the start has none, and cannot lie before the start.
+- **Update keeps the answers of attendees who stay.** They were reset to unanswered.
+- **The first poll of the trigger usually needs only two requests.** It read every event before, one by one on some servers, which could take longer than n8n allows. It also copes with long lists that the server cuts off, and with a server that answers sync reports with status 500.
+- **Addresses match whatever characters they escape.** user@example.org and user%40example.org name the same calendar.
+- **Error messages name the input item** and say what to do about a missing answer or an untrusted certificate. The calendar list of the trigger marks read-only calendars and never shows the address of the server in an error.
+
 ## [4.2.4] - 2026-12-22
 
 ### Fixed

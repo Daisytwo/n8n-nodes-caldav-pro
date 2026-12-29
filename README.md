@@ -23,17 +23,26 @@ If a recurring event has exceptions or extra dates, changing the series start or
 
 Install [CalDAV Pro](https://www.npmjs.com/package/n8n-nodes-caldav-pro) from [Community Nodes](#installation). For your first writes, use a test calendar and check the proposed changes with **Dry Run**.
 
-Existing nodes keep their version 1 defaults. New nodes use version 2 and warn on partial multi-calendar reads. Both versions raise an error if every calendar fails and require an explicit scope for recurring moves.
+### Node versions
+
+A workflow keeps the version of the node it was built with. This version is independent of the package version. Add the node again to get the newest one. All versions raise an error if every calendar fails and require an explicit scope for recurring moves.
+
+| Version | What it changes |
+| --- | --- |
+| 1 | Get Many, Get Next and Search skip a calendar that fails. |
+| 2 | They continue and add a warning to the result. |
+| 3 | **Event URL has to belong to the selected calendar.** If the events come from several calendars, use the `calendarUrl` field of the read operation as an expression in Calendar: `{{ $json.calendarUrl }}`. Event URL and Event UID have to name the same event if you fill in both. An added but empty Attendees or Reminders field removes all entries on Update. |
 
 ## What this node does
 
 This node gives n8n a full CRUD interface to CalDAV calendars. In practical terms:
 
 - **List your calendars** — auto-discovers every calendar on the server via CalDAV's well-known endpoints. No hard-coded URLs. Calendars you cannot write to — ones shared with you, or subscribed feeds like holiday calendars — are reported as `readOnly` and marked 🔒 in the dropdown, so a write does not fail with an unexplained 403.
-- **Create events** with title, start/end (ISO 8601 with timezone), description, location, attendees, recurrence (RRULE), and multiple reminders (VALARM).
+- **Create events** with title, start/end (ISO 8601 with timezone), description, location, categories, attendees, recurrence (RRULE), and multiple reminders (VALARM).
+- **Send invitations** if your server can do that. Nobody gets an email unless you ask for it. See [Attendees and invitations](#attendees-and-invitations).
 - **Fetch events** for any time window via server-side `REPORT` queries — fast even on calendars with thousands of events.
 - **Expand recurring series** — a weekly meeting is returned as the individual occurrences that fall inside your window, with `EXDATE` exclusions and moved instances (`RECURRENCE-ID`) applied.
-- **Update events** — change time, location, reminders, attendees. Updates are applied as a patch: fields you don't supply keep their stored value, including properties this node doesn't model (categories, organiser, custom `X-` properties).
+- **Update events** — change time, location, reminders, attendees. Updates are applied as a patch: fields you don't supply keep their stored value, including properties this node doesn't model (custom `X-` properties). An update that would change nothing is not sent.
 - **Delete events** by UID or URL.
 - **Change or cancel a single occurrence** of a recurring series — pass the `recurrenceId` a read returned. Cancelling adds an `EXDATE`; changing writes a `RECURRENCE-ID` override. The rest of the series is untouched.
 - **Address events written by other clients** — Get / Update / Delete / Move accept either the event's URL (as returned by every read operation) or its UID, which is resolved against the server. Events created in Thunderbird, Apple Calendar, or a web UI are stored under a filename the server chose, not under their UID.
@@ -55,9 +64,9 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 | Calendar | Get Many                                                        | Lists every calendar available to the user                          |
 | Event | Create, Create or Update, Get, Get Many, Get Next, Search, Update, Move, Duplicate, Delete | Address by UID or URL. Use Occurrence or Entire Series for recurring changes. |
 | Event | Preview Invitation, Apply Invitation | Inspect an invitation and apply a reviewed change. |
-| Event | Import ICS, Export ICS, Respond | One calendar object per item. Respond changes an existing attendee’s PARTSTAT. |
+| Event | Import ICS, Export ICS, Respond | Import reads files with one or more events. Respond changes an existing attendee’s PARTSTAT. |
 | Availability | Check Availability, Find Conflicts, Find Free Slots, Get Busy Times | Evaluate a selected calendar, additional calendars or all visible calendars. |
-| Task | Create, Get Many, Update, Complete, Delete | Non-recurring VTODO writes. Select a collection supporting VTODO. |
+| Task | Create, Get Many, Update, Complete, Delete | Non-recurring VTODO writes with due date, description and priority. Select a collection supporting VTODO. |
 | ICS Feed | Get Many, Get Next, Search | Read-only subscriptions. |
 | CalDAV Trigger | Calendar Changed, Event Created, Event Updated, Event Deleted, Event Starts Soon, Event Ends Soon | A separate polling node for one calendar. |
 
@@ -89,20 +98,43 @@ Check, conflicts and busy times include events that overlap the requested interv
 - Max Concurrent Requests defaults to four per input item. A calendar selected twice is queried once.
 - Stop Workflow propagates errors. Continue with Warning adds a calendarReport to partial results, including a warning-only item if there are no matching events. Skip Calendar keeps the older best-effort output. All three fail if there is no successful calendar.
 - Summarize Results produces one item with events, complete, warnings, calendar counts and truncated. Check both complete and truncated before assuming you received all events.
+- A series is expanded up to 10,000 dates per query. Beyond that, reads report `RECURRENCE_LIMIT_REACHED` as a warning, and availability checks and ICS feeds stop with an error.
 - Availability never recommends slots from partial data. Check, conflicts and slots return available=null when incomplete. Get Busy Times reports coverage together with observed intervals.
 - Compact returns short titles, local times, UID and occurrence identifiers. Standard omits raw data. Full includes iCalendar data. Use Simplify Setting preserves the previous behavior.
 
 ### Writing and retrying
 
-Use a stable source identifier for Create or Update. Create also accepts a UID in Additional Fields. Duplicate Handling uses exact UID matches. Allow uses a conditional create, Skip emits no item, Return Existing Event reads the stored event, Throw Error stops and Update Existing Event requires a strong ETag. Regular updates patch only supplied fields. Import ICS replaces the entire stored object when updating. Import one VCALENDAR containing one UID and no METHOD per input item.
+Use a stable source identifier for Create or Update. Create also accepts a UID in Additional Fields. Duplicate Handling uses exact UID matches. Allow uses a conditional create, Skip emits no item, Return Existing Event reads the stored event, Throw Error stops and Update Existing Event requires a strong ETag. Regular updates patch only supplied fields. If nothing would change, the node writes nothing and returns `updated: false` and `unchanged: true`.
 
-Dry Run previews a change without PUT or DELETE. Return Full Event reads back the committed resource. A WRITE_SUCCEEDED_READBACK_FAILED warning means the write succeeded. Check the URL with Get before retrying.
+Import ICS stores every event of a file and returns one item for each. Tasks in the file are ignored. Files with METHOD:PUBLISH are fine, invitations belong to Preview Invitation. If one event fails, the error says how many were stored before it. Run the import again with Duplicate Handling set to Skip or Update. Updating replaces the entire stored object.
 
-Moving a single occurrence creates a detached event with a fresh UID, then excludes its original slot from the source. A whole-series move preserves the UID. Duplicate always creates a fresh UID. The two steps of a move are separate requests. Inspect both paths if cleanup fails.
+Dry Run previews a change without PUT, MOVE or DELETE. Return Full Event reads back the committed resource. A WRITE_SUCCEEDED_READBACK_FAILED warning means the write succeeded. Check the URL with Get before retrying.
+
+Move lets the server move the event, so everything in it stays as it is and nobody is notified. If the server cannot do that, the node creates a copy and deletes the original. If deleting is refused, it removes the copy again. Moving a single occurrence creates a detached event with a fresh UID, then excludes its original slot from the source. A whole-series move preserves the UID. Duplicate always creates a fresh UID.
+
+The node uses the ETag of an event so that it never overwrites a change that somebody else made in the meantime. Some servers send no strong ETag. Turn on Require Strong ETag for Update, Delete, Move and Respond to stop in that case.
+
+### Dates and time zones
+
+Give dates as ISO 8601, such as `2027-05-04`, `2027-05-04T14:00:00` or `2027-05-04T14:00:00+02:00`. Anything ambiguous like `04.05.2027` and days that do not exist are refused. In an expression, `{{ DateTime.fromFormat($json.date, 'dd.MM.yyyy HH:mm').toISO() }}` converts a German date.
+
+A time that is stored without any zone counts in the zone that the calendar names, or else in the workflow time zone. The time zone of the computer that runs n8n does not matter. An hour that occurs twice when the clocks go back means the first one.
+
+### Attendees and invitations
+
+Adding attendees alone notifies nobody. To invite them, add **Send Invitations** in Additional Fields and turn it on. The server then sends the emails, so it has to support that, as Nextcloud does. The invitation comes from the address that the server lists for your account. If it lists none, enter yours in **Organizer Email**.
+
+| Send Invitations | What happens |
+| --- | --- |
+| On | The server invites new attendees and tells the others about changes. |
+| Added and left off | Nobody is notified. |
+| Not added | The server decides. Usually it notifies the attendees of events that already have an organizer. |
+
+Deleting a meeting that you organize cancels it for everybody, as in any calendar app. Move, Duplicate and Import ICS never notify anybody. Get returns every answer in `attendeeDetails`.
 
 ### CalDAV Trigger
 
-Select a calendar and a poll interval. Changes use sync-collection where supported and fall back to an ETag listing. The trigger fetches up to 100 changed resources per calendar-multiget request. It falls back to individual reads for missing data or unsupported servers. An unreadable event produces a warning and is retried when its ETag changes. An event the server lists but refuses to return (403, 404 or 410) produces one warning, does not hold back other changes and is retried on every poll. Log messages name the file, not the full URL. The initial poll establishes a baseline unless Emit Existing Events is enabled. Manual runs preview existing events and never advance the saved snapshot. Changes refer to resources, including entire series. Deletions carry the previous UID and URL.
+Select a calendar and a poll interval. Changes use sync-collection where supported and fall back to an ETag listing. The trigger fetches up to 100 changed resources per calendar-multiget request. It falls back to individual reads for missing data or unsupported servers. An unreadable event produces a warning and is retried when its ETag changes. An event the server lists but refuses to return (403, 404 or 410) produces one warning, does not hold back other changes and is retried on every poll. Log messages name the file, not the full URL. The initial poll establishes a baseline unless Emit Existing Events is enabled. It usually needs two requests, however many events there are. Manual runs preview up to ten existing events and never advance the saved snapshot. n8n stops a poll after 45 seconds, so the trigger waits 35 seconds at most for one answer. Changes refer to resources, including entire series. Deletions carry the previous UID and URL.
 
 For Starts Soon and Ends Soon, poll more frequently than the configured lead time. Each reminder is keyed by UID, original slot and boundary time. The state lives in workflow static data. Missed intervals and failed workflow executions can cause lost or repeated notifications.
 
@@ -119,6 +151,11 @@ Read operations (`Get`, `Get Many`, `Get Next`, `Search`) return:
 | `recurrenceId`         | Present only on an occurrence of a recurring series, identifying which slot it is.           |
 | `uid` / `url`          | Shared by every occurrence of a series.                                                      |
 | `rrule`                | The series rule, repeated on each occurrence.                                                |
+| `status` / `transparency` | `CONFIRMED`, `TENTATIVE` or `CANCELLED`, and `TRANSPARENT` for an event that blocks no time. |
+| `categories`           | A list of names.                                                                             |
+| `organizer`            | `email` and `name` of the person who invites.                                                |
+| `attendees` / `attendeeDetails` | The addresses alone, and for each one also `name`, `response` (such as `ACCEPTED`), `role` and `scheduleStatus`. |
+| `reminders`            | `minutesBefore` and `action` of each reminder. A negative number is after the start.         |
 | `raw`                  | The full `VCALENDAR` source — with **Full** or the legacy **Simplify** toggle turned off.                          |
 
 > Added in 3.2.0: `startLocal` / `endLocal`. Reading a local time off a UTC
@@ -135,11 +172,11 @@ Read operations (`Get`, `Get Many`, `Get Next`, `Search`) return:
 ### Event fields supported
 
 - **Core**: summary, start, end, all-day
-- **Details**: description, location
+- **Details**: description, location, categories, status, and whether the event blocks time (**Show As**)
 - **Timezone**: IANA TZID (e.g. `Europe/Berlin`) attached to DTSTART/DTEND for correct display across clients
-- **Attendees**: multiple email + optional name per event
+- **Attendees**: multiple email + optional name per event. An update keeps the answers of those who stay.
 - **Recurrence**: RRULE (RFC 5545 string, e.g. `FREQ=WEEKLY;BYDAY=MO`)
-- **Reminders (VALARM)**: multiple alarms per event, configurable minutes-before and action (Display / Email)
+- **Reminders (VALARM)**: multiple alarms per event, configurable minutes-before and action (Display / Email). A negative number is after the start: -540 reminds at 9:00 on an all-day event.
 - **Custom UID**: override the auto-generated UUID on create if you need a deterministic identifier
 
 ## Upgrading from 2.6.x
@@ -231,6 +268,15 @@ Name it `n8n-caldav`.
 
 > Versions before 2.7.0 additionally shifted timed events by the *n8n host's* UTC offset whenever **Timezone** was set, and wrote all-day events on the wrong calendar date. If you created events with an older version, re-check their times.
 
+## Connection settings
+
+The CalDAV credential has two settings for unusual servers.
+
+- **Timeout (Seconds)** is how long the node waits for one answer, 60 seconds by default. Raise it if a large calendar needs longer.
+- **Ignore SSL Issues (Insecure)** accepts a certificate that is not trusted. Use it only for your own server with a self-signed certificate.
+
+On iCloud, enter `https://caldav.icloud.com/`. Every account has its own server there, such as `p42-caldav.icloud.com`. The node accepts these addresses and sends your password to no other host.
+
 ## External ICS / WebCal Feeds (Read-Only)
 
 Use **Resource** = `ICS Feed (Read-Only)` for subscribed calendars that are not
@@ -321,8 +367,8 @@ You are a calendar assistant with separate tools for specific calendar actions.
 | **Infomaniak Workspace** | ✅ Verified          | Full smoke test passes against a live account (SabreDAV backend) — see below.                                                                                       |
 | **Fastmail**             | ✅ Community-reported | Confirmed working in [#3](https://github.com/Daisytwo/n8n-nodes-caldav-pro/issues/3). Base URL `https://caldav.fastmail.com/dav` — no trailing slash. App password required; a read-only one works for reading, and read-only calendars show as 🔒. |
 | Radicale                 | ✅ Community-reported | Connecting and creating events confirmed in [#2](https://github.com/Daisytwo/n8n-nodes-caldav-pro/issues/2).                                                        |
-| NextCloud                | 🟡 Expected          | SabreDAV-based, same backend as Infomaniak. Base URL typically `https://<host>/remote.php/dav/`.                                                                    |
-| iCloud                   | 🟡 Expected          | Requires app-specific password. Base URL `https://caldav.icloud.com/`.                                                                                             |
+| NextCloud                | ✅ Verified          | The [provider tests](docs/testing.md) run against a disposable Nextcloud. Base URL typically `https://<host>/remote.php/dav/`.                                       |
+| iCloud                   | 🟡 Expected          | Requires app-specific password. Base URL `https://caldav.icloud.com/`. Tested with a simulated server that answers from another host as iCloud does.               |
 | Synology Calendar        | 🟡 Expected          | Base URL `https://<nas-host>:5006/caldav.php/`.                                                                                                                    |
 
 ### Verified run against Infomaniak Workspace (3.0.0)
@@ -360,9 +406,8 @@ This historical Infomaniak run skipped Move. The [provider tests](docs/testing.m
 1. **No OAuth2** — only HTTP Basic. Infomaniak / NextCloud / iCloud / Fastmail don't need it; if you're targeting Google Calendar use the official Google Calendar node instead.
 2. **Availability** uses calendar-query and local interval calculations. Native server-side free-busy reports are not required.
 3. **Attachments** use HTTPS URI references. Binary upload and managed attachments are unsupported.
-4. **Scheduling** depends on the provider. Respond updates a matching attendee on the master event. Delivery of invitation or reply email is not guaranteed.
+4. **Scheduling** depends on the provider. The node itself sends no email. Respond updates a matching attendee on the master event. Delivery of invitation or reply email is not guaranteed.
 5. **A recurring series lives in one resource** — every occurrence shares one UID and one URL. Delete and Update therefore refuse to touch a recurring event unless you say which: set **Occurrence** to a `recurrenceId` for a single date, or **Entire Series** for all of them.
-6. **No `VTIMEZONE` is written** — events are stored with a `TZID` parameter but without the matching `VTIMEZONE` component. Clients resolve IANA identifiers from their own database, so this works in practice, but it is not strictly RFC 5545 compliant.
 
 ## Built with AI
 
@@ -390,8 +435,9 @@ npm run test:watch    # vitest in watch mode
 npm run smoke:dryrun  # smoke test against an in-memory server
 ```
 
-CI runs all of these on push and on pull requests. The live smoke test is not
-part of it — it needs credentials and writes to a real calendar.
+CI runs all of these on pull requests, together with tests against Radicale,
+Nextcloud, a server that sends invitations, and a real n8n. The live smoke test
+is not part of it — it needs credentials and writes to a real calendar.
 
 Development requires Node 22: `n8n-workflow`, a dev dependency, pulls in
 `isolated-vm`, which declares `engines >=22.0.0` and fails to install on Node
@@ -412,7 +458,8 @@ They run the
 same input under several host timezones (`UTC`, `Europe/Berlin`,
 `America/New_York`, `Asia/Tokyo`) and assert the output is identical — the
 timezone bugs fixed in 2.7.0 were only visible when the host's zone differed
-from the event's, which is the normal case in Docker.
+from the event's, which is the normal case in Docker. CI also runs the whole
+suite once in each of these zones.
 
 ### Manual testing against your CalDAV server
 

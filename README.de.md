@@ -12,7 +12,17 @@ Setze bei Serien das Feld **Timezone**. Gibst du nur einen Offset an, etwa `2027
 
 Enthält eine Serie Ausnahmen oder zusätzliche Termine, blockiert die Node Änderungen an Serienbeginn und Wiederholungsregel. Ändere einen einzelnen Termin oder gleiche zuerst die Ausnahmen ab. Den Titel der Serie kannst du weiterhin ändern.
 
-**Version 4.2.4** behält für bestehende Workflows die Vorgaben der Node-Version 1 bei. Neue Nodes verwenden Version 2 und warnen, wenn einzelne Kalender bei einer Abfrage ausfallen. Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
+Weitere Details findest du in der [Testübersicht](docs/testing.md), im [englischen Handbuch](README.md) und in der [Galerie](docs/screens.md).
+
+## Node-Versionen
+
+Ein Workflow behält die Version der Node, mit der er gebaut wurde. Sie ist unabhängig von der Paketversion. Füge die Node neu ein, um die neueste zu bekommen.
+
+| Version | Was sich ändert |
+| --- | --- |
+| 1 | **Get Many**, **Get Next** und **Search** überspringen einen Kalender, der ausfällt. |
+| 2 | Sie melden ihn zusätzlich als Warnung im Ergebnis. |
+| 3 | **Event URL muss zum gewählten Kalender gehören.** Kommen die Termine aus mehreren Kalendern, trage bei Calendar den Ausdruck `{{ $json.calendarUrl }}` ein. Sind **Event URL** und **Event UID** ausgefüllt, müssen beide denselben Termin meinen. Fügst du **Attendees** oder **Reminders** hinzu und lässt das Feld leer, entfernt Update alle Einträge. |
 
 ## Installation
 
@@ -43,9 +53,9 @@ Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit 
 | Ressource | Einsatz |
 | --- | --- |
 | Calendar | Kalender auflisten und Schreibrechte prüfen |
-| Event | Termine suchen, lesen, anlegen, aktualisieren, verschieben, kopieren, löschen, importieren und exportieren |
+| Event | Termine suchen, lesen, anlegen, aktualisieren, verschieben, kopieren, löschen, importieren und exportieren, Teilnehmer einladen |
 | Availability | Verfügbarkeit prüfen, Konflikte auflisten, belegte Zeiträume zusammenfassen und freie Termine finden |
-| Task | Einzelne VTODO-Aufgaben erstellen, auflisten, ändern, abschließen und löschen |
+| Task | Einzelne VTODO-Aufgaben mit Fälligkeit, Beschreibung und Priorität erstellen, auflisten, ändern, abschließen und löschen |
 | ICS Feed | Externe Abonnements mit dem separaten Zugang **ICS Feed API** durchsuchen |
 | CalDAV Trigger | Auf Änderungen, bevorstehende Startzeiten und bevorstehende Endzeiten reagieren |
 
@@ -62,16 +72,36 @@ Der Abgleich bearbeitet nur verwaltete Kopien mit passender UID und Organisatora
 
 Die Konfliktprüfung für tägliche, wöchentliche, monatliche und jährliche Serien umfasst 366 Tage ab dem ersten Termin oder dem heutigen UTC-Tag, falls die Serie bereits begonnen hat. Geänderte Einzeltermine werden am neuen Zeitpunkt geprüft. Hochfrequente Regeln und Änderungen ab einem Stichtag mit THISANDFUTURE erfordern eine manuelle Prüfung.
 
+## Datum und Zeitzone
+
+Gib ein Datum nach ISO 8601 an, zum Beispiel `2027-05-04`, `2027-05-04T14:00:00` oder `2027-05-04T14:00:00+02:00`. Schreibweisen wie `04.05.2027` lehnt die Node ab, weil sie sich nicht eindeutig lesen lassen. Dasselbe gilt für Tage, die es nicht gibt. Der Ausdruck `{{ DateTime.fromFormat($json.datum, 'dd.MM.yyyy HH:mm').toISO() }}` wandelt ein deutsches Datum um.
+
+Steht eine Uhrzeit ohne Zeitzone im Kalender, gilt die Zeitzone, die der Kalender nennt, sonst die des Workflows. Die Zeitzone des Rechners, auf dem n8n läuft, spielt keine Rolle.
+
+## Teilnehmer einladen
+
+Teilnehmer einzutragen benachrichtigt noch niemanden. Füge unter **Additional Fields** das Feld **Send Invitations** hinzu und schalte es ein. Die E-Mails verschickt der Server, er muss das also können, wie zum Beispiel Nextcloud. Absender ist die Adresse, die der Server für dein Konto nennt. Nennt er keine, trage deine bei **Organizer Email** ein.
+
+| Send Invitations | Was passiert |
+| --- | --- |
+| Eingeschaltet | Der Server lädt neue Teilnehmer ein und teilt den anderen Änderungen mit. |
+| Hinzugefügt und ausgeschaltet | Niemand wird benachrichtigt. |
+| Nicht hinzugefügt | Der Server entscheidet. Meist benachrichtigt er Teilnehmer nur bei Terminen, die schon einen Organisator haben. |
+
+Löschst du eine Besprechung, die du organisierst, bekommen alle eine Absage. **Move**, **Duplicate** und **Import ICS** benachrichtigen niemanden. Wer zugesagt hat, steht nach dem Lesen in `attendeeDetails`.
+
 ## Schreibvorgänge prüfen
 
-- **Dry Run** prüft die geplante Änderung und liest bei Bedarf den Kalender. Er sendet weder PUT noch DELETE. Er kann die Annahme durch den Server nicht vorhersagen.
+- **Dry Run** prüft die geplante Änderung und liest bei Bedarf den Kalender. Er sendet weder PUT, MOVE noch DELETE. Er kann die Annahme durch den Server nicht vorhersagen.
 - **Create or Update** braucht eine stabile UID. Verwende die unveränderliche ID des Quellsystems. Eine erneute Ausführung aktualisiert denselben Termin. Bei mehreren exakten Treffern oder fehlendem starkem ETag bricht die Aktualisierung ab.
 - **Duplicate Handling** bezieht sich auf die UID. Gib sie bei Create unter **Additional Fields → UID** ein. Bei Import ICS stammt sie aus der Datei. **Allow** erlaubt neue UIDs und überschreibt niemals ein vorhandenes Ziel. **Skip** gibt bei einem Treffer kein Element zurück. **Return Existing Event** gibt den gefundenen Termin zurück.
+- **Update** schreibt nur, wenn sich etwas ändert. Sonst meldet es `updated: false` und `unchanged: true`.
+- **Require Strong ETag** bricht ab, wenn der Server kein starkes ETag liefert. Ohne ETag merkt er nicht, wenn jemand den Termin gleichzeitig ändert.
 - **Return Full Event** liest den gespeicherten Termin erneut. Bei `WRITE_SUCCEEDED_READBACK_FAILED` ist die Änderung bereits erfolgt. Prüfe den Termin per Get, bevor du den Vorgang wiederholst.
 - **Occurrence** erwartet die ursprüngliche `recurrenceId`. Beim Verschieben einer einzelnen Wiederholung entsteht im Ziel ein eigenständiger Termin mit neuer UID. Die Quelle erhält eine Ausnahme. **Entire Series** bestätigt eine Änderung an allen Wiederholungen. Wähle genau einen der beiden Wege.
-- **Move** erstellt zuerst das Ziel. Wenn der zweite Schreibschritt fehlschlägt, prüfe Quelle und Ziel manuell, bevor du erneut verschiebst.
+- **Move** lässt den Server verschieben. Der Termin bleibt dabei unverändert, und niemand bekommt eine Absage. Kann der Server das nicht, legt die Node eine Kopie an und löscht das Original. Wird das Löschen abgelehnt, entfernt sie die Kopie wieder.
 - **Respond** aktualisiert den Teilnahmestatus einer bestehenden Adresse. Der Server entscheidet über die Zustellung einer Antwort. **Attachment URLs** setzt HTTPS-Verweise. Ein Dateiupload ist nicht enthalten.
-- **Import ICS** verarbeitet pro Eingabeelement ein Kalenderobjekt mit einem Termin oder einer Serie. Einladungen mit METHOD und Dateien mit mehreren unabhängigen UIDs werden abgelehnt. Die Aktualisierung beim Import ersetzt das gesamte Objekt.
+- **Import ICS** speichert alle Termine einer Datei und gibt für jeden ein Element zurück. Aufgaben in der Datei werden übergangen. Einladungen gehören zu **Preview Invitation**. Schlägt ein Termin fehl, steht im Fehler, wie viele davor gespeichert sind. Wiederhole den Import dann mit **Skip** oder **Update Existing Event** bei **Duplicate Handling**. Die Aktualisierung ersetzt das gesamte Objekt.
 
 ## Abfragen und Ausfälle
 
@@ -79,11 +109,19 @@ Bei neuen Nodes ist **Continue with Warning** für mehrere Kalender voreingestel
 
 **Summarize Results** liefert ein Element mit `events`, `complete`, `warnings` und `truncated`. Das funktioniert auch bei null Treffern. Im Einzelmodus steht die Warnung in `calendarReport`. Fehlen Kalender bei einer Verfügbarkeitsabfrage, enthält das Ergebnis keine Terminvorschläge und `available` ist bei Check, Conflicts und Slots gleich `null`.
 
+Eine Serie wird bis zu 10.000 Terminen pro Abfrage aufgelöst. Darüber hinaus meldet die Node `RECURRENCE_LIMIT_REACHED` als Warnung. Verfügbarkeitsabfragen und ICS-Feeds brechen dann mit einem Fehler ab.
+
 Puffer erweitern belegte Zeiten vor und nach jedem Termin. Abgesagte Termine werden ignoriert. Transparente und ganztägige Termine sind konfigurierbar. Feiertage kannst du als zusätzliche Kalender einbeziehen oder bei der Terminsuche unter **Exclude Holidays** als kommagetrennte lokale Daten im Format YYYY-MM-DD angeben.
+
+## Verbindung einstellen
+
+Im Zugang **CalDAV API** legt **Timeout (Seconds)** fest, wie lange die Node auf eine Antwort wartet. Voreingestellt sind 60 Sekunden, beim Trigger höchstens 35. **Ignore SSL Issues (Insecure)** nimmt auch ein Zertifikat an, dem n8n nicht vertraut. Schalte das nur für einen eigenen Server mit selbst signiertem Zertifikat ein.
+
+Trage für iCloud `https://caldav.icloud.com/` ein. Dort hat jedes Konto einen eigenen Server, zum Beispiel `p42-caldav.icloud.com`. Die Node nimmt diese Adressen an und sendet dein Passwort an keinen anderen Server.
 
 ## Trigger einrichten
 
-Wähle einen Kalender und das gewünschte Ereignis. Der erste reguläre Durchlauf speichert den Ausgangszustand. **Emit Existing Events** kann vorhandene Termine als neu melden. Im manuellen Test zeigt der Trigger eine Vorschau. Die Vorschau verändert den gespeicherten Stand nicht.
+Wähle einen Kalender und das gewünschte Ereignis. Der erste reguläre Durchlauf speichert den Ausgangszustand. Er kommt meist mit zwei Anfragen aus, egal wie viele Termine es gibt. **Emit Existing Events** kann vorhandene Termine als neu melden. Im manuellen Test zeigt der Trigger eine Vorschau mit bis zu zehn Terminen. Die Vorschau verändert den gespeicherten Stand nicht.
 
 Der Trigger ruft bis zu 100 Änderungen pro Anfrage ab. Fehlen Daten oder unterstützt der Server diese Sammelabfrage nicht, lädt die Node Termine einzeln. Bei einem unlesbaren Eintrag protokolliert sie eine Warnung und prüft ihn bei einer Änderung des ETags erneut. Verweigert der Server einen einzelnen Termin (403, 404 oder 410), erscheint eine Warnung, die übrigen Änderungen werden trotzdem gemeldet, und die Node fragt den Termin bei jeder Abfrage erneut an. Im Log steht nur der Dateiname, nicht die vollständige URL.
 
@@ -93,4 +131,4 @@ Für **Event Starts Soon** und **Event Ends Soon** sollte das Abfrageintervall k
 
 Die [sechs Beispiele](examples/) sind inaktiv und enthalten keine Zugangsdaten. Wähle in n8n **Import from File**, verbinde deine Zugänge und kontrolliere Kalender und Zeitzone. Die schreibenden Beispiele starten im Vorschaumodus.
 
-Bei einem Wechsel von 3.5.2 solltest du besonders die Fehlerpfade von Mehrkalenderabfragen und das Verschieben von Serien testen. Die ursprüngliche Aktion bleibt als Node-Version 1 verfügbar. Für neue Nodes gilt Version 2. Die Versionsnummer der Node ist unabhängig von der Paketversion.
+Bei einem Wechsel von 3.5.2 solltest du besonders die Fehlerpfade von Mehrkalenderabfragen und das Verschieben von Serien testen.
