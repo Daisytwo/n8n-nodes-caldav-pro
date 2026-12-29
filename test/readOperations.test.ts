@@ -120,6 +120,8 @@ function makeContext(opts: Options) {
 			if (!ics) return { statusCode: 404, headers: {}, body: 'not found' };
 			return { statusCode: 200, headers: { etag: opts.storedEtag ?? '"stored-1"' }, body: ics };
 		}
+		// A server without support for moving, so that the node has to copy and delete.
+		if (o.method === 'MOVE') return { statusCode: 405, headers: {}, body: '' };
 		if (o.method === 'PUT' || o.method === 'DELETE') {
 			if (o.method === 'DELETE' && (opts.deleteFails ?? []).some((c) => String(o.url).startsWith(c))) {
 				return { statusCode: 403, headers: {}, body: 'delete forbidden' };
@@ -618,7 +620,7 @@ describe('conditional delete', () => {
 	});
 });
 
-describe('Move', () => {
+describe('Move without server support', () => {
 	const single = calendarData(vevent('e1', 'One off', '20260420T100000Z', '20260420T110000Z'));
 	const moveParams = { resource: 'event', operation: 'move', calendar: WORK, uid: 'e1', targetCalendar: HOME };
 
@@ -636,9 +638,19 @@ describe('Move', () => {
 		expect(del?.headers?.['If-Match']).toBeUndefined();
 	});
 
-	it('explains when the target copy exists but deleting the source failed', async () => {
+	it('takes the copy back if the source must not be deleted', async () => {
+		const ctx = makeContext({ params: moveParams, storedEvent: single, deleteFails: [WORK] });
+		await expect(new CalDav().execute.call(ctx as any)).rejects.toThrow('nothing has changed');
+		expect(ctx.requests.at(-1)).toMatchObject({
+			method: 'DELETE',
+			url: `${HOME}e1.ics`,
+			headers: { 'If-Match': '"w1"' },
+		});
+	});
+
+	it('explains when neither the source nor the copy can be deleted', async () => {
 		await expect(
-			run({ params: moveParams, storedEvent: single, deleteFails: [WORK] }),
+			run({ params: moveParams, storedEvent: single, deleteFails: [WORK, HOME] }),
 		).rejects.toThrow(/Target copy exists.*source still exists.*Manual cleanup/is);
 	});
 });

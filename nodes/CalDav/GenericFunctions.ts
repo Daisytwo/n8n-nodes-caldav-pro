@@ -1,11 +1,12 @@
 // Public entry point retained for smoke-test.js and existing consumers.
 import type { IExecuteFunctions } from 'n8n-workflow';
-import { ICAL, XMLValidator } from './vendor';
+import { XMLValidator } from './vendor';
 import type { CalDavEvent } from './types';
 import { calendarDiagnostic } from './CalendarDiagnostics';
 import {
 	type RequestCtx,
 	absoluteUrl,
+	canonicalUrl,
 	SERVER_HREF,
 	davRequest,
 	getFirstPropstat,
@@ -14,6 +15,7 @@ import {
 	xmlParser,
 } from './transport/request';
 import { expandCalendarObject } from './helpers/recurrence';
+import { openCalendar } from './helpers/timezone';
 export * from './types';
 export * from './transport/request';
 export * from './transport/discovery';
@@ -74,10 +76,11 @@ export async function resolveEventUrl(
 	serverUrl?: string,
 ): Promise<string> {
 	const explicit = (explicitUrl ?? '').trim();
-	if (explicit) return absoluteUrl(explicit, serverUrl || calendarUrl, 'Event URL');
+	// A path belongs to the server of the calendar, which on iCloud is not the Server URL.
+	if (explicit) return absoluteUrl(explicit, calendarUrl || serverUrl!, 'Event URL');
 
 	const logger = (this as IExecuteFunctions).logger;
-	const matches = new Set<string>();
+	const matches = new Map<string, string>();
 	if (uid) {
 		try {
 			const { body } = await davRequest.call(
@@ -93,12 +96,12 @@ export async function resolveEventUrl(
 				// unreadable row decide the outcome for the event we want.
 				try {
 					if (!row.href) continue;
-					const url = absoluteUrl(String(row.href), serverUrl || calendarUrl, SERVER_HREF);
+					const url = absoluteUrl(String(row.href), calendarUrl || serverUrl!, SERVER_HREF);
 					const data = getFirstPropstat(row)?.prop?.['calendar-data'];
 					const raw =
 						(typeof data === 'string' ? data : data?.['#text']) ||
 						(await davRequest.call(this, 'GET', url, undefined, { Accept: 'text/calendar' })).body;
-					if (storedUid(raw) === uid) matches.add(url);
+					if (storedUid(raw) === uid) matches.set(canonicalUrl(url), url);
 				} catch (e) {
 					logger?.debug(`[CalDAV] skipped a UID lookup result: ${calendarDiagnostic(e).cause}`);
 				}
@@ -109,16 +112,14 @@ export async function resolveEventUrl(
 		}
 		if (matches.size > 1)
 			throw new Error('Multiple events have the same UID. Use the Event URL to select one.');
-		if (matches.size) return [...matches][0];
+		if (matches.size) return [...matches.values()][0];
 	}
 	return `${calendarUrl}${encodeURIComponent(uid)}.ics`;
 }
 
 /** The UID of a stored event. Works even if its dates cannot be read. */
 function storedUid(raw: string): string | undefined {
-	const uid = new ICAL.Component(ICAL.parse(raw))
-		.getFirstSubcomponent('vevent')
-		?.getFirstPropertyValue('uid');
+	const uid = openCalendar(raw).getFirstSubcomponent('vevent')?.getFirstPropertyValue('uid');
 	return uid ? String(uid) : undefined;
 }
 
@@ -161,11 +162,17 @@ export function buildTimeRangeReport(timeMin: string, timeMax: string): string {
 </c:calendar-query>`;
 }
 
+/** Why a calendar object is missing or incomplete in a result. */
+export type ObjectProblem = 'INVALID_CALENDAR_OBJECT' | 'RECURRENCE_LIMIT_REACHED';
+
 /**
  * Parse a multistatus REPORT response into CalDavEvent records.
  *
  * Pass the queried window as rangeStart/rangeEnd to have recurring series
  * expanded into their individual occurrences; omit it to get series masters.
+ *
+ * With `onProblem`, an unreadable object is skipped and an endless series cut
+ * off, and the caller is told about it. Without it, a strict call throws.
  */
 export function parseCalendarQueryResponse(
 	xml: string,
@@ -175,43 +182,55 @@ export function parseCalendarQueryResponse(
 	rangeEnd?: Date,
 	localZone?: string,
 	strict = false,
-	onInvalid?: (url: string) => void,
+	onProblem?: (url: string, problem: ObjectProblem) => void,
 ): CalDavEvent[] {
 	if (
 		strict &&
 		(XMLValidator.validate(xml) !== true || !Object.hasOwn(xmlParser.parse(xml), 'multistatus'))
 	)
 		throw new Error('Invalid calendar response');
-	const responses = extractResponses(xml);
 	const events: CalDavEvent[] = [];
-	for (const r of responses) {
-		const href = r.href;
-		if (!href) {
+	const read = (r: any, url: string) => {
+		const ps = getFirstPropstat(r);
+		const prop = ps?.prop;
+		if (!prop || (strict && ps.status && !/ 2\d\d/.test(ps.status))) {
+			if (strict) throw new Error('Missing calendar properties');
+			return;
+		}
+		const calData = prop['calendar-data'];
+		const raw = typeof calData === 'string' ? calData : calData?.['#text'];
+		if (!raw) {
+			if (strict) throw new Error('Missing event data');
+			return;
+		}
+		const records = expandCalendarObject(
+			raw,
+			url,
+			etagValue(prop.getetag),
+			rangeStart,
+			rangeEnd,
+			localZone,
+			strict,
+			onProblem && (() => onProblem(url, 'RECURRENCE_LIMIT_REACHED')),
+		);
+		if (strict && records.some((event) => !event.uid || !event.start || !event.end))
+			throw new Error('Incomplete event');
+		events.push(...records);
+	};
+	for (const r of extractResponses(xml)) {
+		if (!r.href) {
 			if (strict) throw new Error('Missing resource URL');
 			continue;
 		}
-		const url = absoluteUrl(href, serverUrl || calendarUrl, SERVER_HREF);
+		const url = absoluteUrl(r.href, calendarUrl || serverUrl, SERVER_HREF);
+		if (!onProblem) {
+			read(r, url);
+			continue;
+		}
 		try {
-			const ps = getFirstPropstat(r);
-			const prop = ps?.prop;
-			if (!prop || (strict && ps.status && !/ 2\d\d/.test(ps.status))) {
-				if (strict) throw new Error('Missing calendar properties');
-				continue;
-			}
-			const calData = prop['calendar-data'];
-			const raw = typeof calData === 'string' ? calData : calData?.['#text'];
-			if (!raw) {
-				if (strict) throw new Error('Missing event data');
-				continue;
-			}
-			const etag = etagValue(prop.getetag);
-			const records = expandCalendarObject(raw, url, etag, rangeStart, rangeEnd, localZone, strict);
-			if (strict && records.some((event) => !event.uid || !event.start || !event.end))
-				throw new Error('Incomplete event');
-			events.push(...records);
-		} catch (error) {
-			if (!onInvalid) throw error;
-			onInvalid(url);
+			read(r, url);
+		} catch {
+			onProblem(url, 'INVALID_CALENDAR_OBJECT');
 		}
 	}
 	return events;

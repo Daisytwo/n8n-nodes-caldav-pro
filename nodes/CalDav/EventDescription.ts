@@ -51,11 +51,12 @@ export const eventOperations: INodeProperties[] = [
 				description: 'Get the next upcoming event(s) starting from now',
 				action: 'Get the next event',
 			},
-			{ name: 'Import ICS', value: 'import', action: 'Import one ICS event or series' },
+			{ name: 'Import ICS', value: 'import', action: 'Import events from ICS text' },
 			{
 				name: 'Move',
 				value: 'move',
-				description: 'Move to another calendar. A detached occurrence gets a new UID.',
+				description:
+					'Move to another calendar without notifying attendees. A detached occurrence gets a new UID.',
 				action: 'Move an event',
 			},
 			{
@@ -161,7 +162,7 @@ export const eventFields: INodeProperties[] = [
 		type: 'string',
 		default: '',
 		description:
-			'The unique identifier of the event (the value of the iCalendar "UID" property). Returned by the Create operation as "uid". The event is located by querying the calendar for this UID. Either this or Event URL is required; Event URL is faster and more reliable when you have it.',
+			'The unique identifier of the event (the value of the iCalendar "UID" property). Returned by the Create operation as "uid". The event is located by querying the calendar for this UID. Either this or Event URL is required; Event URL is faster and more reliable when you have it. If you give both, they have to name the same event.',
 		displayOptions: {
 			show: {
 				resource: ['event'],
@@ -176,7 +177,7 @@ export const eventFields: INodeProperties[] = [
 		default: '',
 		placeholder: 'https://sync.example.com/calendars/user/uuid/abc123.ics',
 		description:
-			'The exact URL of the event resource, as returned in the "URL" field by Get / Get Many / Get Next / Search. Prefer this when chaining from a read operation: it addresses the event directly and skips the UID lookup. Takes precedence over Event UID when both are given.',
+			'The exact URL of the event resource, as returned in the "URL" field by Get / Get Many / Get Next / Search. Prefer this when chaining from a read operation: it addresses the event directly and skips the UID lookup. The event has to be in the selected calendar. If the events come from several calendars, use the "calendarUrl" field of the read operation as an expression in Calendar.',
 		displayOptions: {
 			show: {
 				resource: ['event'],
@@ -406,7 +407,7 @@ export const eventFields: INodeProperties[] = [
 				typeOptions: { multipleValues: true },
 				default: {},
 				description:
-					'List of attendee email addresses to invite to the event. On Update this replaces the existing attendee list in full, so include everyone who should remain.',
+					'Email addresses of the people who take part. To have the server invite them, add Send Invitations and turn it on. On Update this replaces the existing attendee list in full, so include everyone who should remain. The answers of those who stay are kept. Without an attendee, it removes all of them.',
 				placeholder: 'Add Attendee',
 				options: [
 					{
@@ -433,6 +434,14 @@ export const eventFields: INodeProperties[] = [
 				],
 			},
 			{
+				displayName: 'Categories',
+				name: 'categories',
+				type: 'string',
+				default: '',
+				placeholder: 'Work, Customer',
+				description: 'Comma-separated. On Update this replaces all categories.',
+			},
+			{
 				displayName: 'Description',
 				name: 'description',
 				type: 'string',
@@ -449,6 +458,15 @@ export const eventFields: INodeProperties[] = [
 				description: 'Physical address or meeting URL for the event',
 			},
 			{
+				displayName: 'Organizer Email',
+				name: 'organizerEmail',
+				type: 'string',
+				default: '',
+				placeholder: 'me@example.com',
+				description:
+					'The address that Send Invitations uses as the sender. It has to belong to the account in the CalDAV credential. Leave empty to use the address that the server lists for the account.',
+			},
+			{
 				displayName: 'Reminders',
 				name: 'reminders',
 				type: 'fixedCollection',
@@ -456,7 +474,7 @@ export const eventFields: INodeProperties[] = [
 				default: {},
 				placeholder: 'Add Reminder',
 				description:
-					'Alarms that notify attendees before the event starts. Multiple reminders are allowed (e.g. 1 day + 15 minutes before). On Update this replaces the existing alarms in full.',
+					'Alarms before or after the event starts. Multiple reminders are allowed (e.g. 1 day + 15 minutes before). On Update this replaces the existing alarms in full. Without a reminder, it removes all of them.',
 				options: [
 					{
 						name: 'reminder',
@@ -466,10 +484,9 @@ export const eventFields: INodeProperties[] = [
 								displayName: 'Minutes Before',
 								name: 'minutesBefore',
 								type: 'number',
-								typeOptions: { minValue: 0 },
 								default: 15,
 								description:
-									'How many minutes before the event start the reminder fires. Examples: 10 = 10min before, 60 = 1 hour before, 1440 = 1 day before.',
+									'How many minutes before the event start the reminder fires. Examples: 10 = 10min before, 60 = 1 hour before, 1440 = 1 day before. A negative number is after the start: -540 = 9:00 on an all-day event.',
 							},
 							{
 								displayName: 'Action',
@@ -494,7 +511,40 @@ export const eventFields: INodeProperties[] = [
 				default: '',
 				placeholder: 'FREQ=WEEKLY;BYDAY=MO;COUNT=10',
 				description:
-					'RFC 5545 recurrence rule without the "RRULE:" prefix. Examples: "FREQ=DAILY;COUNT=5", "FREQ=WEEKLY;BYDAY=MO,WE,FR", "FREQ=MONTHLY;BYMONTHDAY=15".',
+					'RFC 5545 recurrence rule without the "RRULE:" prefix. Examples: "FREQ=DAILY;COUNT=5", "FREQ=WEEKLY;BYDAY=MO,WE,FR", "FREQ=MONTHLY;BYMONTHDAY=15", "FREQ=WEEKLY;UNTIL=2027-04-30".',
+			},
+			{
+				displayName: 'Send Invitations',
+				name: 'sendInvitations',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether the server should email invitations and changes to the attendees. This needs a server that sends invitations, such as Nextcloud. If you add this field and leave it off, nobody is notified. Without this field, the server decides. It then only notifies people about events that already have an organizer.',
+			},
+			{
+				displayName: 'Show As',
+				name: 'transparency',
+				type: 'options',
+				default: 'OPAQUE',
+				options: [
+					{ name: 'Busy', value: 'OPAQUE' },
+					{ name: 'Free', value: 'TRANSPARENT' },
+				],
+				description:
+					'Whether other people see this time as busy. Free events are ignored when looking for conflicts and free slots.',
+			},
+			{
+				displayName: 'Status',
+				name: 'status',
+				type: 'options',
+				default: 'CONFIRMED',
+				options: [
+					{ name: 'Cancelled', value: 'CANCELLED' },
+					{ name: 'Confirmed', value: 'CONFIRMED' },
+					{ name: 'Tentative', value: 'TENTATIVE' },
+				],
+				description:
+					'A cancelled event stays in the calendar, but no longer blocks its time and does not trigger workflows when it starts',
 			},
 			{
 				displayName: 'Timezone',

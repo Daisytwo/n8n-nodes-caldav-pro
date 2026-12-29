@@ -22,6 +22,8 @@ const CONNECTION_CODES = new Set([
 	'ENETUNREACH',
 	'CERT_HAS_EXPIRED',
 	'DEPTH_ZERO_SELF_SIGNED_CERT',
+	'SELF_SIGNED_CERT_IN_CHAIN',
+	'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
 	'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
 	'ERR_TLS_CERT_ALTNAME_INVALID',
 ]);
@@ -42,6 +44,15 @@ export interface CalendarDiagnostic {
 	description: string;
 	/** Status or code only — safe to write to the debug log. */
 	cause: string;
+}
+
+/** What to change in the credential after a connection failed for this reason. */
+export function connectionAdvice(code: string): string | undefined {
+	if (/^(ECONNABORTED|ETIMEDOUT)$/.test(code))
+		return 'The server did not answer in time. Check that it can be reached. If it only needs longer for a large calendar, raise Timeout in the CalDAV credential.';
+	if (/SELF_SIGNED|UNABLE_TO_/.test(code))
+		return 'The certificate of the server is not trusted. For your own server with a self-signed certificate, turn on "Ignore SSL Issues" in the CalDAV credential.';
+	return;
 }
 
 export function calendarDiagnostic(error: unknown): CalendarDiagnostic {
@@ -95,6 +106,7 @@ export function calendarDiagnostic(error: unknown): CalendarDiagnostic {
 		return {
 			message: `CalDAV connection failed (${code}).`,
 			description:
+				connectionAdvice(code) ??
 				'Check the Server URL, DNS, network access and TLS certificate from the n8n host, then retry.',
 			cause: code,
 		};

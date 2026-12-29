@@ -9,6 +9,7 @@ import {
 import { relativeWindow } from '../nodes/CalDav/helpers/window';
 import { changes } from '../nodes/CalDav/transport/changes';
 import { NodeHelpers } from 'n8n-workflow';
+import { veventLines } from './helpers';
 
 const server = 'https://dav.example.org/';
 const calendar = server + 'a/',
@@ -60,6 +61,12 @@ function fixture(initial: Record<string, string> = { [eventUrl]: raw }) {
 			);
 		}
 		writes.push(o);
+		if (o.method === 'MOVE') {
+			if (store[o.headers.Destination]) return ok('', 412);
+			store[o.headers.Destination] = store[o.url];
+			delete store[o.url];
+			return ok('', 201);
+		}
 		if (o.method === 'DELETE') delete store[o.url];
 		else if (o.method === 'PUT') {
 			if (o.headers['If-None-Match'] && store[o.url]) return ok('', 412);
@@ -222,7 +229,8 @@ describe('writes', () => {
 		expect(f.writes).toHaveLength(0);
 		const [moved] = await f.run('move', { ...args, recurrenceId: slot });
 		expect(f.store[eventUrl]).toContain('EXDATE');
-		expect(f.store[moved.newUrl]).not.toMatch(/RRULE|RECURRENCE-ID/);
+		// The definition of the time zone has rules of its own.
+		expect(veventLines(f.store[moved.newUrl]).join()).not.toMatch(/RRULE|RECURRENCE-ID/);
 		expect(parseICalEvent(f.store[moved.newUrl], moved.newUrl)?.start).toBe(slot);
 		expect(f.writes.map((o) => o.method)).toEqual(['PUT', 'PUT']);
 	});
@@ -423,7 +431,7 @@ describe('calendar addresses in place of an event', () => {
 			f.run('delete', { calendar: own, eventUrl: server + 'me@example.org/work' }),
 		).rejects.toThrow('points to a calendar');
 	});
-	it('still accepts an event of another calendar', async () => {
+	it('still accepts an event of another calendar in workflows made before version 3', async () => {
 		const f = fixture({ [other + 'x.ics']: raw });
 		await f.run('delete', { eventUrl: other + 'x.ics' });
 		expect(f.store).toEqual({});
@@ -650,7 +658,7 @@ describe('additional regression cases', () => {
 	});
 	it('selects the calendar failure default for each node version', () => {
 		const d = new CalDav().description;
-		for (const typeVersion of [1, 2]) {
+		for (const typeVersion of [1, 2, 3]) {
 			const options = d.properties.filter(
 				(p) =>
 					p.name === 'calendarError' &&
@@ -683,13 +691,15 @@ describe('additional regression cases', () => {
 			deleted: true,
 		});
 	});
-	it('does not silently write a stale destination when copying fails', async () => {
+	it('does not silently overwrite the destination when moving fails', async () => {
 		const f = fixture();
-		f.req.mockResolvedValueOnce(ok(raw, 200)).mockResolvedValueOnce(ok('', 412));
+		f.store[other + 'e.ics'] = raw.replace('UID:e', 'UID:another');
 		await expect(f.run('move', { eventUrl, targetCalendar: other })).rejects.toThrow(
 			'already exists',
 		);
-		expect(f.req.mock.calls.map(([, o]) => o.method)).toEqual(['GET', 'PUT']);
+		expect(f.writes.map((o) => o.method)).toEqual(['MOVE']);
+		expect(f.store[eventUrl]).toBe(raw);
+		expect(f.store[other + 'e.ics']).toContain('UID:another');
 	});
 });
 

@@ -1,8 +1,9 @@
 import type { IExecuteFunctions, IDataObject } from 'n8n-workflow';
 import { eventRecord } from '../helpers/calendarObject';
+import { buildPaddedReport } from '../transport/query';
 import {
+	canonicalUrl,
 	etagValue,
-	buildTimeRangeReport,
 	buildUidQueryReport,
 	discoverCalendars,
 	davRequest,
@@ -39,7 +40,7 @@ export async function syncInvitation(
 	index: number,
 	server: string,
 	user: string,
-	calendar: string,
+	selected: string,
 	apply: boolean,
 ): Promise<IDataObject> {
 	const raw = String(ctx.getNodeParameter('invitationIcs', index, ''));
@@ -63,8 +64,9 @@ export async function syncInvitation(
 		...extra,
 	});
 	const calendars = await discoverCalendars.call(ctx, server, user);
-	const target = calendars.find((c) => slash(c.url) === calendar);
+	const target = calendars.find((c) => canonicalUrl(slash(c.url)) === canonicalUrl(selected));
 	if (!target) throw new Error('The target must be one of the visible calendars');
+	const calendar = slash(target.url);
 	if (target.readOnly) return skip('readOnly');
 	const matches: (Resource & { calendar: string })[] = [];
 	for (const url of new Set(calendars.map((c) => slash(c.url)))) {
@@ -97,7 +99,7 @@ export async function syncInvitation(
 			start: Math.min(...windows.map((w) => w.start)),
 			end: Math.max(...windows.map((w) => w.end)),
 		};
-		const query = buildTimeRangeReport(iso(range.start), iso(range.end));
+		const query = buildPaddedReport(range.start, range.end);
 		for (const c of calendars) {
 			for (const r of await report(ctx, slash(c.url), query)) {
 				if (r.url === stored?.url) continue;

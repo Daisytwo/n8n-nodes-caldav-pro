@@ -1,4 +1,6 @@
 import type {
+	ICredentialDataDecryptedObject,
+	ICredentialTestFunctions,
 	IExecuteFunctions,
 	ILoadOptionsFunctions,
 	INodeExecutionData,
@@ -9,7 +11,6 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
-import { calendarDiagnostic } from './CalendarDiagnostics';
 import {
 	davRequest,
 	discoverCalendars,
@@ -17,7 +18,10 @@ import {
 	resolveDefaultCalendar,
 	etagValue,
 } from './GenericFunctions';
+import { MAIN } from './connection';
 import { readEvents, profile, present } from './transport/query';
+import { calendarOptions, requireResourceCredentials } from './helpers/credentials';
+import { httpStatus, nodeError } from './helpers/errors';
 import { readWindow } from './helpers/window';
 import { checkedUrl, locateEvent } from './helpers/write';
 import { syncInvitation } from './actions/invitation';
@@ -25,29 +29,16 @@ import { writeEvent } from './actions/writeEvent';
 import { tasks } from './actions/tasks';
 import { availability } from './actions/availability';
 import { automationFields } from './AutomationDescription';
-import { assertSafeFeedUrl, expandIcsFeed, fetchIcsFeed, toFeedEvent } from './IcsFeedFunctions';
+import {
+	assertSafeFeedUrl,
+	expandIcsFeed,
+	fetchIcsFeed,
+	testIcsFeed,
+	toFeedEvent,
+} from './IcsFeedFunctions';
 import { calendarOperations, calendarFields } from './CalendarDescription';
 import { eventOperations, eventFields, calendarParameter } from './EventDescription';
 import { icsFeedOperations, icsFeedFields } from './IcsFeedDescription';
-
-/** Both the runtime check and the dropdown's sanitised fallback say this. */
-function credentialRequiredMessage(name: 'calDavApi' | 'icsFeedApi'): string {
-	const label = name === 'calDavApi' ? 'CalDAV API' : 'ICS Feed API';
-	return `${label} credential is required. Select and configure it for this resource.`;
-}
-
-/** Optional editor credentials still have to be configured for the active resource. */
-async function requireResourceCredentials(
-	this: IExecuteFunctions | ILoadOptionsFunctions,
-	name: 'calDavApi' | 'icsFeedApi',
-): Promise<IDataObject> {
-	const credentials = await this.getCredentials(name);
-	const fields = name === 'calDavApi' ? ['serverUrl', 'username', 'password'] : ['feedUrl'];
-	if (fields.some((field) => typeof credentials?.[field] !== 'string' || !credentials[field])) {
-		throw new NodeOperationError(this.getNode(), credentialRequiredMessage(name));
-	}
-	return credentials;
-}
 
 export class CalDav implements INodeType {
 	description: INodeTypeDescription = {
@@ -55,8 +46,11 @@ export class CalDav implements INodeType {
 		name: 'calDav',
 		icon: 'file:calDav.svg',
 		group: ['input'],
-		version: [1, 2],
-		defaultVersion: 2,
+		// 1: skips calendars that fail in a query. 2: reports them.
+		// 3: Event URL has to belong to the selected calendar and match Event UID, and
+		// an empty Attendees or Reminders field clears the list on Update.
+		version: [1, 2, 3],
+		defaultVersion: 3,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description:
 			'Read and write calendar events over CalDAV (Infomaniak, NextCloud, iCloud, Fastmail, Synology). Works as an AI Agent tool. Returned events carry two forms of each time: "startLocal"/"endLocal" are the event\'s own local time with its UTC offset already applied — use these to tell someone when an event is. "start"/"end" are UTC instants for sorting and arithmetic; do not convert them by hand.',
@@ -64,8 +58,8 @@ export class CalDav implements INodeType {
 			name: 'CalDAV',
 		},
 		usableAsTool: true,
-		inputs: ['main'],
-		outputs: ['main'],
+		inputs: [MAIN],
+		outputs: [MAIN],
 		credentials: [
 			// Keep credential selection independent of resource in the editor's setup
 			// view. The active resource requires its own credential at runtime.
@@ -76,6 +70,7 @@ export class CalDav implements INodeType {
 			{
 				name: 'icsFeedApi',
 				required: false,
+				testedBy: 'icsFeedApiTest',
 			},
 		],
 		properties: [
@@ -125,46 +120,15 @@ export class CalDav implements INodeType {
 
 	methods = {
 		loadOptions: {
-			async getIndividualCalendars(this: ILoadOptionsFunctions) {
-				return (await new CalDav().methods.loadOptions.getCalendars.call(this)).filter((x) =>
-					String(x.value).startsWith('http'),
-				);
-			},
-			async getCalendars(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+			async getIndividualCalendars(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 				// A stale dropdown request must not access CalDAV credentials for a feed.
 				if (this.getNodeParameter('resource') === 'icsFeed') return [];
-				let creds: IDataObject;
-				try {
-					creds = await requireResourceCredentials.call(this, 'calDavApi');
-				} catch {
-					// A decrypt or lookup failure can name internal state. The dropdown
-					// renders whatever it is handed, so only the actionable part is kept.
-					throw new NodeOperationError(this.getNode(), credentialRequiredMessage('calDavApi'));
-				}
-				const serverUrl = creds.serverUrl as string;
-				const username = creds.username as string;
-				let calendars;
-				try {
-					calendars = await discoverCalendars.call(this, serverUrl, username);
-				} catch (error) {
-					// The original error carries the server URL, the username and the
-					// response body; only the classified cause is safe to surface.
-					const diagnostic = calendarDiagnostic(error);
-					const safeError = new NodeOperationError(this.getNode(), new Error(diagnostic.cause), {
-						description: diagnostic.description,
-					});
-					// n8n otherwise replaces connection codes with its generic message.
-					safeError.message = diagnostic.message;
-					throw safeError;
-				}
-				if (!calendars.length) {
-					return [
-						{
-							name: 'No Calendars Found — Check Server URL, Calendar Permissions and Allow/Block Lists',
-							value: '',
-						},
-					];
-				}
+				return (await calendarOptions(this)).filter(({ value }) => value);
+			},
+			async getCalendars(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				if (this.getNodeParameter('resource') === 'icsFeed') return [];
+				const calendars = await calendarOptions(this);
+				if (!calendars.some(({ value }) => value)) return calendars;
 				// Pseudo-entries:
 				//   __DEFAULT__: resolve to the credential's "Default Calendar"
 				//                hint at execute time. Valid for every operation.
@@ -179,16 +143,16 @@ export class CalDav implements INodeType {
 						name: '⭐ All Calendars (Search Across)',
 						value: '__ALL__',
 					},
-					// Writable calendars first, and read-only ones marked: a shared
-					// calendar or a subscribed feed looks identical otherwise, and
-					// writing to one fails with a bare 403.
-					...[...calendars]
-						.sort((a, b) => Number(a.readOnly ?? false) - Number(b.readOnly ?? false))
-						.map((c) => ({
-							name: c.readOnly ? `🔒 ${c.displayName} (Read-Only)` : c.displayName,
-							value: c.url,
-						})),
+					...calendars,
 				];
+			},
+		},
+		credentialTest: {
+			async icsFeedApiTest(
+				this: ICredentialTestFunctions,
+				credential: { data?: ICredentialDataDecryptedObject },
+			) {
+				return testIcsFeed(this, String(credential.data?.feedUrl ?? ''));
 			},
 		},
 	};
@@ -250,7 +214,10 @@ export class CalDav implements INodeType {
 					if (calendar === '__ALL__')
 						throw new NodeOperationError(
 							this.getNode(),
-							'"All Calendars" can only be used with Get Many / Get Next / Search. Pick a specific calendar.',
+							resource === 'task'
+								? 'Tasks are read and written in one calendar at a time. Pick a specific calendar instead of "All Calendars".'
+								: '"All Calendars" can only be used with Get Many / Get Next / Search. Pick a specific calendar.',
+							{ itemIndex: i },
 						);
 					const resolved =
 						calendar === '__DEFAULT__'
@@ -282,7 +249,7 @@ export class CalDav implements INodeType {
 						const resp = await davRequest
 							.call(this, 'GET', eventUrl, undefined, { Accept: 'text/calendar' })
 							.catch((error) => {
-								if (!uid || error.httpCode !== '404') throw error;
+								if (!uid || httpStatus(error) !== '404') throw error;
 								throw new NodeOperationError(
 									this.getNode(),
 									'Event UID was not found in this calendar.',
@@ -310,8 +277,15 @@ export class CalDav implements INodeType {
 						const record = present(parsed as unknown as IDataObject, profile(this, i));
 						returnData.push({ json: record as unknown as IDataObject, pairedItem: { item: i } });
 					} else {
-						const result = await writeEvent(this, i, calUrlNormalised, serverUrl, operation);
-						if (result) returnData.push({ json: result, pairedItem: { item: i } });
+						const results = await writeEvent(
+							this,
+							i,
+							calUrlNormalised,
+							serverUrl,
+							username,
+							operation,
+						);
+						for (const json of results) returnData.push({ json, pairedItem: { item: i } });
 					}
 				} else if (resource === 'icsFeed') {
 					if (!['getAll', 'getNext', 'search'].includes(operation)) {
@@ -344,7 +318,8 @@ export class CalDav implements INodeType {
 					const returnAll = this.getNodeParameter('returnAll', i) as boolean;
 					const limit = returnAll ? Infinity : (this.getNodeParameter('limit', i) as number);
 					const mode = profile(this, i);
-					const { rangeStart, rangeEnd, accept } = readWindow.call(this, i, operation);
+					const zone = this.getTimezone();
+					const { rangeStart, rangeEnd, accept } = readWindow.call(this, i, operation, zone);
 
 					// One unauthenticated GET, memoised for the whole execution. Every
 					// failure it can produce is already curated: no feed URL, no host,
@@ -360,7 +335,7 @@ export class CalDav implements INodeType {
 
 					// A feed is one static file, so the window is applied here rather
 					// than by a server-side query.
-					const events = expandIcsFeed(body, rangeStart, rangeEnd, this.getTimezone())
+					const events = expandIcsFeed(body, rangeStart, rangeEnd, zone)
 						.filter((event) => !accept || accept(event))
 						.sort((a, b) => String(a.start ?? '').localeCompare(String(b.start ?? '')));
 					for (const event of events.slice(0, limit)) {
@@ -380,7 +355,7 @@ export class CalDav implements INodeType {
 					});
 					continue;
 				}
-				throw error;
+				throw nodeError(this.getNode(), error, i);
 			}
 		}
 

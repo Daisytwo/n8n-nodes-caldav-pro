@@ -9,10 +9,11 @@ import type { ICredentialType, INodeProperties } from 'n8n-workflow';
  * handed the CalDAV account's password, and so that revoking one has no effect
  * on the other.
  *
- * There is no `authenticate()` hook and no credential test. n8n's test request
- * is issued by the core HTTP client straight from this declaration, which would
- * put a request to a user-supplied address on a path that skips this node's URL
- * guard entirely — the address is validated where the feed is actually read.
+ * There is no `authenticate()` hook and no credential test in this file. n8n's
+ * test request is issued by the core HTTP client straight from this declaration,
+ * which would put a request to a user-supplied address on a path that skips this
+ * node's URL guard entirely. The node tests the credential itself instead
+ * (`testedBy`), with the same guard as a real run.
  */
 export class IcsFeedApi implements ICredentialType {
 	name = 'icsFeedApi';
@@ -20,6 +21,8 @@ export class IcsFeedApi implements ICredentialType {
 	displayName = 'ICS Feed API';
 
 	documentationUrl = 'https://github.com/daisytwo/n8n-nodes-caldav-pro';
+
+	icon = 'file:../nodes/CalDav/calDav.svg' as const;
 
 	properties: INodeProperties[] = [
 		{
