@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks who gets an email from a server that sends invitations.
-# Usage: bash scripts/scheduling.sh <folder "vendor" with sabre/dav 4.7.1 from Composer>
+# Usage: bash scripts/scheduling.sh <folder>/vendor
+# after running "composer require --prefer-source sabre/dav:4.7.1" in that folder.
 set -eu
 export SABRE_VENDOR=$(cd "$1" && pwd)
 export SABRE_DATA=$(mktemp -d)
