@@ -2,6 +2,8 @@
 
 Mit CalDAV Pro kannst du Termine und Aufgaben verwalten, freie Zeiten über mehrere Kalender suchen und Workflows bei Änderungen starten. Für Kalenderabos gibt es eine eigene, schreibgeschützte ICS-Ressource.
 
+**Datumsangaben wie 04.05.2027 führen ab 4.3.0 zu einem Fehler.** Bisher landeten sie auf einem anderen Tag. Schreibe sie nach ISO 8601, zum Beispiel 2027-05-04 oder 2027-05-04T14:00:00. Der Fehlertext sagt das auch einem KI-Agenten. **Update** schreibt nichts, wenn sich nichts ändern würde, und gibt dann `updated: false` und `unchanged: true` zurück. Eine Anfrage endet nach 60 statt 300 Sekunden, außer du erhöhst **Timeout** in den Zugangsdaten. Neue Nodes haben [Version 3](#node-versionen). Alles Weitere steht in der [Änderungsliste](CHANGELOG.md).
+
 Prüfe vor dem Update die **Zeitzone des Workflows**. Sie gilt für Uhrzeiten ohne UTC-Offset und ohne eigene Zeitzone. So entspricht 14 Uhr in Berlin im Juli 12 Uhr UTC. Gib beim Ändern der Zeitzone oder des Ganztagsstatus Start und Ende an. Beim Lesen eines Flugtermins können Abflug und Ankunft in verschiedenen Zeitzonen liegen.
 
 Gib bei **ganztägigen Terminen** über mehrere Tage als Ende den Tag nach dem letzten Tag an. Ein Urlaub vom 24. bis 26. endet also am 27. Gespeichert wurde das schon immer so, nur die Beschreibung des Feldes war falsch. Prüfe deshalb die Anweisungen deiner KI-Agenten. **Get Many** und **Search** wählen ganztägige Termine jetzt nach dem örtlichen Tag aus.
@@ -33,7 +35,7 @@ Wenn du das Paket auf einer selbst gehosteten Instanz manuell installierst, verw
 ```bash
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install --omit=dev n8n-nodes-caldav-pro@4.2.4
+npm install --omit=dev n8n-nodes-caldav-pro@4.3.0
 ```
 
 Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit **Dry Run** in einem Testkalender aus.
@@ -61,7 +63,7 @@ Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit 
 
 ## Kalendereinladungen aus IMAP prüfen
 
-Installiere [CalDAV Pro 4.2.4](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
+Installiere [CalDAV Pro 4.3.0](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
 
 1. Importiere die [IMAP-Vorlage](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) in einer Testinstanz. Richte IMAP, CalDAV und SMTP ein. Verwende feste eigene Adressen für die Freigabe. Wähle für beide Kalenderschritte denselben Zugang und Zielkalender.
 2. **Prepare CalDAV Sync** gruppiert die Einladung und ihre Serienausnahmen nach UID. **Event → Preview Invitation** prüft alle sichtbaren Kalender. Du siehst Änderungen, Überschneidungen und die bisherige Version. Bei unvollständigen Abfragen wird nichts geschrieben.
@@ -113,7 +115,7 @@ Eine Serie wird bis zu 10.000 Terminen pro Abfrage aufgelöst. Darüber hinaus m
 
 Gibt der Server nur einen Teil der Termine zurück, steht `RESULT_INCOMPLETE` in der Warnung. Verfügbarkeitsabfragen brechen dann ab. Ein kürzerer Zeitraum hilft.
 
-Nextcloud und andere Server auf Basis von sabre/dav finden bei der Suche nach einem Zeitraum die meisten Termine einer Serie nicht, wenn sie Zusatztermine (RDATE) enthält. Die Node kann das nicht erkennen, eine solche Zeit kann also frei aussehen. Nur wenige Kalender-Apps legen solche Serien an.
+Nextcloud und andere Server auf Basis von sabre/dav finden bei der Suche nach einem Zeitraum die meisten Termine einer Serie nicht, wenn sie eine Wiederholungsregel und Zusatztermine (RDATE) zugleich hat. Ältere Versionen wie Nextcloud 32 übersehen auch die Zusatztermine einer Serie ohne Regel. Die Node kann das nicht erkennen, eine solche Zeit kann also frei aussehen. Nur wenige Kalender-Apps legen solche Serien an.
 
 Puffer erweitern belegte Zeiten vor und nach jedem Termin. Abgesagte Termine werden ignoriert. Transparente und ganztägige Termine sind konfigurierbar. Feiertage kannst du als zusätzliche Kalender einbeziehen oder bei der Terminsuche unter **Exclude Holidays** als kommagetrennte lokale Daten im Format YYYY-MM-DD angeben.
 
