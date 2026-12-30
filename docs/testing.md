@@ -71,6 +71,8 @@ The package was also installed in n8n 3.7.6, in an isolated instance with its ow
 | Test of the credential, calendar list in the editor, self-signed certificate, timeout | Passed |
 | A redirect to another host does not get the password | Passed |
 
+4.3.0 also ran there with real test accounts on iCloud and on a Nextcloud 35.0.4 behind a reverse proxy. Create, update, move, import, all-day events, series, single dates, availability and the trigger passed on both, tasks on Nextcloud. Three limits belong to the servers and are described in the manual: iCloud does not find additional dates (RDATE) when it searches a period, Nextcloud refuses additional dates with their own length, and iCloud calendars take no tasks.
+
 ## Reading compared with another library
 
 Random series were stored on sabre/dav and expanded by the server and by the node. Of 1,896 series with a rule, 7 differed, all with an event that lasts across a clock change. There the node follows RFC 5545, where such an event keeps its exact duration. Of 2,100 series with cancelled and moved dates, none differed. Series that combine a rule with additional dates could not be compared there, because the server ignores the rule. Instead, 3,000 series with additional dates, some of them with a length of their own or in another zone, were compared with the Python library recurring-ical-events. 12 differed. In 7, the event lasts across a clock change. In 5, the library mixed up two dates with the same local time in different zones, or two different lengths were given for the same date. Generated VTIMEZONE definitions were read back with Python's dateutil for all 418 time zones without a difference.

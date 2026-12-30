@@ -41,7 +41,7 @@ export function rethrowWriteError(
 			{
 				itemIndex,
 				description:
-					'This is usually a read-only calendar — one shared with you, or a subscribed feed. Read-only calendars are marked 🔒 in the Calendar dropdown, and Calendar > Get Many reports "readOnly": true for them. Pick a calendar you own.',
+					'This is usually a read-only calendar — one shared with you, or a subscribed feed. Read-only calendars are marked 🔒 in the Calendar dropdown, and Calendar > Get Many reports "readOnly": true for them. Pick a calendar you own. iCloud also answers this way if the calendar only takes events and you write a task.',
 			},
 		);
 	}

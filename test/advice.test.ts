@@ -25,7 +25,7 @@ describe('an error that the workflow continues on', () => {
 	});
 	it('still suspects a read-only calendar otherwise', async () => {
 		const error = await errorOf(refusing('<p>secret</p>'), 'createTask', task);
-		expect(error).toMatch(/403 Forbidden.*read-only calendar/);
+		expect(error).toMatch(/403 Forbidden.*read-only calendar.*only takes events/);
 		expect(error).not.toContain('secret');
 	});
 	it.each([undefined, null, ''])(
