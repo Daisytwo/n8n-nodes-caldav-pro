@@ -1,6 +1,6 @@
 # Testing
 
-These results are from 29 December 2026 and cover 4.3.0. The [provider workflow](../.github/workflows/providers.yml) repeats the provider tests, the invitation test and the update in n8n on pull requests. See the run for the specific commit for results.
+The provider tests are from 30 December 2026 and cover 4.3.1. The other results are from the day before and cover 4.3.0. The [provider workflow](../.github/workflows/providers.yml) repeats the provider tests, the invitation test and the update in n8n on pull requests. See the run for the specific commit for results.
 
 The [IMAP AI integration suite](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/scripts/caldav.mjs) uses a local GreenMail mailbox and a separate Radicale store. It checks approvals with simulated decisions. No external accounts are required.
 
@@ -37,6 +37,7 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 | Store categories, status, free time and reminders after the start | Passed | Passed |
 | Store a task with description and priority, filter by status, remove the due date | Passed | Passed |
 | Move a reminder of an iPhone with its start and alarm | Passed | Passed |
+| Import a change that only affects the definition of a time zone | Passed | Passed |
 | Take a copy back if the server cannot move and refuses to delete the original | Passed | Passed |
 
 ## Invitations
@@ -70,6 +71,8 @@ The package was also installed in n8n 3.7.6, in an isolated instance with its ow
 | An AI Agent creates, lists and checks events, and corrects a date after the error message | Passed, with a stand-in for the language model |
 | Test of the credential, calendar list in the editor, self-signed certificate, timeout | Passed |
 | A redirect to another host does not get the password | Passed |
+
+4.3.0 also ran there with real test accounts on iCloud and on a Nextcloud 35.0.4 behind a reverse proxy. Create, update, move, import, all-day events, series, single dates, availability and the trigger passed on both, tasks on Nextcloud. Three limits belong to the servers and are described in the manual: iCloud does not find additional dates (RDATE) when it searches a period, Nextcloud refuses additional dates with their own length, and iCloud calendars take no tasks.
 
 ## Reading compared with another library
 

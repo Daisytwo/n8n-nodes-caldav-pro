@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.1] - 2026-12-30
+
+### Fixed
+
+- **A changed time zone counts as a change** if the times of an event depend on it: a zone that only the file defines, or the zone of the calendar for times without one. An import with Update kept the old time and said that nothing had changed.
+- **A failed move keeps the copy if somebody has changed its time zone.** On servers that do not name the version of a stored file, this change was lost.
+- **Errors say what to do** if the workflow continues on an error or an AI Agent uses the node. For example, the agent learns how to confirm that it wants to delete a whole series.
+- A calendar that only takes events refuses tasks. The error said that the calendar is read-only.
+- An expression that yields nothing as Event URL or Event UID stopped with an error about `trim`.
+
 ## [4.3.0] - 2026-12-29
 
 Check two things before you update. Dates that are not ISO 8601, such as 04.05.2027, now stop with an error instead of ending up on another day. New nodes use version 3, in which Event URL has to belong to the selected calendar. Existing nodes keep their version.

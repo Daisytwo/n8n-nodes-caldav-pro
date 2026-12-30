@@ -74,7 +74,7 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 
 ### Review an IMAP invitation
 
-Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.3.0](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.3.1](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
 
 1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
 2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.
@@ -102,7 +102,7 @@ Check, conflicts and busy times include events that overlap the requested interv
 - Summarize Results produces one item with events, complete, warnings, calendar counts and truncated. Check both complete and truncated before assuming you received all events.
 - A series is expanded up to 10,000 dates per query. Beyond that, reads report `RECURRENCE_LIMIT_REACHED` as a warning, and availability checks and ICS feeds stop with an error.
 - If the server returns only part of the events, reads report `RESULT_INCOMPLETE` and availability checks stop with an error. A shorter period helps.
-- Nextcloud and other servers built on sabre/dav do not find most dates of a series that has both a rule and additional dates (RDATE) when they search a period. Older versions, such as Nextcloud 32, also miss the additional dates of a series without a rule. The node cannot notice that, so such a time can look free. Few calendar apps create these series.
+- Nextcloud and other servers built on sabre/dav do not find most dates of a series that has both a rule and additional dates (RDATE) when they search a period. Older versions, such as Nextcloud 32, also miss the additional dates of a series without a rule. iCloud never finds additional dates this way. The node cannot notice that, so such a time can look free. Few calendar apps create these series. Nextcloud 35 refuses additional dates that have their own length with error 500.
 - Availability never recommends slots from partial data. Check, conflicts and slots return available=null when incomplete. Get Busy Times reports coverage together with observed intervals.
 - Compact returns short titles, local times, UID and occurrence identifiers. Standard omits raw data. Full includes iCalendar data. Use Simplify Setting preserves the previous behavior.
 

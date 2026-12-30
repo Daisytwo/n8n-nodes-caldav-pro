@@ -35,7 +35,7 @@ Wenn du das Paket auf einer selbst gehosteten Instanz manuell installierst, verw
 ```bash
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install --omit=dev n8n-nodes-caldav-pro@4.3.0
+npm install --omit=dev n8n-nodes-caldav-pro@4.3.1
 ```
 
 Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit **Dry Run** in einem Testkalender aus.
@@ -63,7 +63,7 @@ Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit 
 
 ## Kalendereinladungen aus IMAP prüfen
 
-Installiere [CalDAV Pro 4.3.0](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
+Installiere [CalDAV Pro 4.3.1](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
 
 1. Importiere die [IMAP-Vorlage](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) in einer Testinstanz. Richte IMAP, CalDAV und SMTP ein. Verwende feste eigene Adressen für die Freigabe. Wähle für beide Kalenderschritte denselben Zugang und Zielkalender.
 2. **Prepare CalDAV Sync** gruppiert die Einladung und ihre Serienausnahmen nach UID. **Event → Preview Invitation** prüft alle sichtbaren Kalender. Du siehst Änderungen, Überschneidungen und die bisherige Version. Bei unvollständigen Abfragen wird nichts geschrieben.
@@ -115,7 +115,7 @@ Eine Serie wird bis zu 10.000 Terminen pro Abfrage aufgelöst. Darüber hinaus m
 
 Gibt der Server nur einen Teil der Termine zurück, steht `RESULT_INCOMPLETE` in der Warnung. Verfügbarkeitsabfragen brechen dann ab. Ein kürzerer Zeitraum hilft.
 
-Nextcloud und andere Server auf Basis von sabre/dav finden bei der Suche nach einem Zeitraum die meisten Termine einer Serie nicht, wenn sie eine Wiederholungsregel und Zusatztermine (RDATE) zugleich hat. Ältere Versionen wie Nextcloud 32 übersehen auch die Zusatztermine einer Serie ohne Regel. Die Node kann das nicht erkennen, eine solche Zeit kann also frei aussehen. Nur wenige Kalender-Apps legen solche Serien an.
+Nextcloud und andere Server auf Basis von sabre/dav finden bei der Suche nach einem Zeitraum die meisten Termine einer Serie nicht, wenn sie eine Wiederholungsregel und Zusatztermine (RDATE) zugleich hat. Ältere Versionen wie Nextcloud 32 übersehen auch die Zusatztermine einer Serie ohne Regel. iCloud findet Zusatztermine bei dieser Suche gar nicht. Die Node kann das nicht erkennen, eine solche Zeit kann also frei aussehen. Nur wenige Kalender-Apps legen solche Serien an. Zusatztermine mit eigener Länge lehnt Nextcloud 35 mit Fehler 500 ab.
 
 Puffer erweitern belegte Zeiten vor und nach jedem Termin. Abgesagte Termine werden ignoriert. Transparente und ganztägige Termine sind konfigurierbar. Feiertage kannst du als zusätzliche Kalender einbeziehen oder bei der Terminsuche unter **Exclude Holidays** als kommagetrennte lokale Daten im Format YYYY-MM-DD angeben.
 

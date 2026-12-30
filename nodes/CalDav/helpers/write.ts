@@ -22,6 +22,18 @@ export function rethrowWriteError(
 	itemIndex: number,
 	calendarUrl: string,
 ): never {
+	const body = String((error as { description?: unknown }).description ?? '');
+	if (httpStatus(error) === '403' && /supported-calendar-component/.test(body)) {
+		throw new NodeOperationError(
+			this.getNode(),
+			`The calendar does not accept this type of entry: ${calendarUrl}`,
+			{
+				itemIndex,
+				description:
+					'Some calendars only take events, others only tasks. Pick another calendar, or create one that takes both.',
+			},
+		);
+	}
 	if (httpStatus(error) === '403') {
 		throw new NodeOperationError(
 			this.getNode(),
@@ -29,7 +41,7 @@ export function rethrowWriteError(
 			{
 				itemIndex,
 				description:
-					'This is usually a read-only calendar — one shared with you, or a subscribed feed. Read-only calendars are marked 🔒 in the Calendar dropdown, and Calendar > Get Many reports "readOnly": true for them. Pick a calendar you own.',
+					'This is usually a read-only calendar — one shared with you, or a subscribed feed. Read-only calendars are marked 🔒 in the Calendar dropdown, and Calendar > Get Many reports "readOnly": true for them. Pick a calendar you own. iCloud also answers this way if the calendar only takes events and you write a task.',
 			},
 		);
 	}
@@ -133,8 +145,10 @@ export async function locateEvent(
 	calendarUrl: string,
 	serverUrl: string,
 ): Promise<{ uid: string; eventUrl: string }> {
-	const uid = (this.getNodeParameter('uid', itemIndex, '') as string).trim();
-	const explicitUrl = (this.getNodeParameter('eventUrl', itemIndex, '') as string).trim();
+	// An expression can yield nothing, for example after a search without a result.
+	const text = (name: string) => String(this.getNodeParameter(name, itemIndex, '') ?? '').trim();
+	const uid = text('uid');
+	const explicitUrl = text('eventUrl');
 	const refuse = (message: string, description: string): never => {
 		throw new NodeOperationError(this.getNode(), message, { itemIndex, description });
 	};

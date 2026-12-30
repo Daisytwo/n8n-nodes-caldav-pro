@@ -58,11 +58,17 @@ export function connectionAdvice(code: string): string | undefined {
 	return;
 }
 
-/** The message of an error, with this advice if it is the description. */
+/**
+ * The message of an error with what to do about it. The description of other errors
+ * is the answer of the server, which does not belong into the output.
+ */
 export function messageWithAdvice(error: unknown): string {
-	const { message, description } = error as Error & { description?: string | null };
+	const { name, message, description } = error as Error & { description?: string | null };
 	const advice = connectionAdvice(calendarDiagnostic(error).cause);
-	return advice && advice === description ? `${message} ${advice}` : message;
+	const ours = name === 'NodeOperationError' || advice === description;
+	return ours && description && !message.includes(description)
+		? `${message} ${description}`
+		: message;
 }
 
 export function calendarDiagnostic(error: unknown): CalendarDiagnostic {

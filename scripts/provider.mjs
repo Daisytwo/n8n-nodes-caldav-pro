@@ -477,6 +477,42 @@ try {
 	const { body: rings } = await request('', { method: 'GET', url: reminder.taskUrl });
 	assert.match(String(rings), /TRIGGER;VALUE=DATE-TIME:20270610T070000Z/);
 	console.log('Reminder of an iPhone moves with its start and alarm OK');
+
+	// Only the definition of the zone changes. The event itself reads the same.
+	const office = randomUUID();
+	const importOffice = async (offset) => {
+		const [event] = await run('import', {
+			duplicateHandling: 'update',
+			ics: [
+				'BEGIN:VCALENDAR',
+				'VERSION:2.0',
+				'PRODID:-//Test//EN',
+				'BEGIN:VTIMEZONE',
+				'TZID:Office',
+				'BEGIN:STANDARD',
+				'DTSTART:19700101T000000',
+				'TZOFFSETFROM:' + offset,
+				'TZOFFSETTO:' + offset,
+				'END:STANDARD',
+				'END:VTIMEZONE',
+				'BEGIN:VEVENT',
+				'UID:' + office,
+				'DTSTAMP:20270101T000000Z',
+				'DTSTART;TZID=Office:20270618T100000',
+				'DTEND;TZID=Office:20270618T110000',
+				'SUMMARY:Office',
+				'END:VEVENT',
+				'END:VCALENDAR',
+				'',
+			].join('\r\n'),
+		});
+		const [stored] = await run('get', { uid: office });
+		return [stored.start, event.updated ?? 'created', event.unchanged ?? false];
+	};
+	assert.deepEqual(await importOffice('+0300'), ['2027-06-18T07:00:00.000Z', 'created', false]);
+	assert.deepEqual(await importOffice('+0200'), ['2027-06-18T08:00:00.000Z', true, false]);
+	assert.deepEqual(await importOffice('+0200'), ['2027-06-18T08:00:00.000Z', false, true]);
+	console.log('Import of a changed time zone OK');
 } finally {
 	for (const url of calendars)
 		assert.ok((await request('', { method: 'DELETE', url })).statusCode < 300);
