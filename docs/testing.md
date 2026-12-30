@@ -37,6 +37,7 @@ The provider test runs the compiled node and trigger with an n8n context adapter
 | Store categories, status, free time and reminders after the start | Passed | Passed |
 | Store a task with description and priority, filter by status, remove the due date | Passed | Passed |
 | Move a reminder of an iPhone with its start and alarm | Passed | Passed |
+| Import a change that only affects the definition of a time zone | Passed | Passed |
 | Take a copy back if the server cannot move and refuses to delete the original | Passed | Passed |
 
 ## Invitations

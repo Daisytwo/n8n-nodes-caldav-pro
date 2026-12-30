@@ -2,7 +2,7 @@ import { ICAL } from '../vendor';
 import type { CalDavEvent } from '../types';
 import { masterOf } from './builder';
 import { findOverride, parseICalEvent, patchOccurrence } from './recurrence';
-import { openCalendar, openCalendars, utcTime } from './timezone';
+import { DATE_PROPERTIES, isKnownZone, openCalendar, openCalendars, utcTime } from './timezone';
 import { addTimezones } from './vtimezone';
 
 type Component = InstanceType<typeof ICAL.Component>;
@@ -222,16 +222,43 @@ function withoutTasks(calendar: Component): string {
 /** Properties that change with every write, whatever it contains. */
 const BOOKKEEPING = ['sequence', 'dtstamp', 'last-modified', 'created'];
 
+/** What decides the offset in a VTIMEZONE. Servers and apps like to add to the rest. */
+const ZONE_RULES = ['tzid', 'dtstart', 'tzoffsetfrom', 'tzoffsetto', 'rrule', 'rdate'];
+
+/**
+ * What the times in a calendar depend on besides themselves, as readCalendar resolves them:
+ * the definitions of zones that only this file knows, and the zone of times that name none.
+ */
+function zonesUsed(calendar: Component, zone: string): { tzids: Set<string>; local: string } {
+	const tzids = new Set<string>();
+	const own = String(calendar.getFirstPropertyValue('x-wr-timezone') ?? '');
+	let local = '';
+	for (const component of calendar.getAllSubcomponents()) {
+		if (component.name === 'vtimezone') continue;
+		for (const property of DATE_PROPERTIES.flatMap((name) => component.getAllProperties(name))) {
+			const tzid = String(property.getParameter('tzid') ?? '');
+			if (tzid && !isKnownZone(tzid)) tzids.add(tzid);
+			for (const value of property.getValues() as any[])
+				for (const time of value?.icalclass === 'icalperiod' ? [value.start, value.end] : [value])
+					if (time?.zone === ICAL.Timezone.localTimezone && !time.isDate && !tzid)
+						local = isKnownZone(own) ? own : zone;
+		}
+	}
+	return { tzids, local };
+}
+
 /**
  * Whether two versions of an event or a task say the same, so that nothing has to
  * be written. The order of properties and of the parts of a rule does not matter.
- * With `slot`, only this date of a series is compared.
+ * With `slot`, only this date of a series is compared. A zone counts if a time depends on it.
  */
 export function sameContent(a: string, b: string, slot = '', zone = 'UTC'): boolean {
-	const describe = (component: any): string => {
+	const describe = (component: any, rules?: string[]): string => {
 		const lines = component
 			.getAllProperties()
-			.filter(({ name }: { name: string }) => !BOOKKEEPING.includes(name))
+			.filter(({ name }: { name: string }) =>
+				rules ? rules.includes(name) : !BOOKKEEPING.includes(name),
+			)
 			.map((property: any) => {
 				const line = property.toICALString();
 				if (property.name !== 'rrule') return line;
@@ -244,15 +271,21 @@ export function sameContent(a: string, b: string, slot = '', zone = 'UTC'): bool
 		return JSON.stringify([
 			component.name,
 			lines.sort(),
-			component.getAllSubcomponents().map(describe).sort(),
+			component
+				.getAllSubcomponents()
+				.map((child: any) => describe(child, rules))
+				.sort(),
 		]);
 	};
-	const entries = (raw: string) =>
-		(slot ? singleDate(raw, slot, zone).calendar : openCalendar(raw))
-			.getAllSubcomponents()
-			.filter(({ name }) => name !== 'vtimezone')
-			.map(describe)
-			.sort()
-			.join('\n');
+	const entries = (raw: string) => {
+		const calendar = slot ? singleDate(raw, slot, zone).calendar : openCalendar(raw);
+		const { tzids, local } = zonesUsed(calendar, zone);
+		const parts = calendar.getAllSubcomponents().flatMap((component) => {
+			if (component.name !== 'vtimezone') return [describe(component)];
+			const used = tzids.has(String(component.getFirstPropertyValue('tzid') ?? ''));
+			return used ? [describe(component, ZONE_RULES)] : [];
+		});
+		return [local, ...parts.sort()].join('\n');
+	};
 	return entries(a) === entries(b);
 }
