@@ -35,7 +35,7 @@ Wenn du das Paket auf einer selbst gehosteten Instanz manuell installierst, verw
 ```bash
 mkdir -p ~/.n8n/nodes
 cd ~/.n8n/nodes
-npm install --omit=dev n8n-nodes-caldav-pro@4.3.0
+npm install --omit=dev n8n-nodes-caldav-pro@4.3.1
 ```
 
 Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit **Dry Run** in einem Testkalender aus.
@@ -63,7 +63,7 @@ Starte n8n nach der manuellen Installation neu. Probiere Änderungen zuerst mit 
 
 ## Kalendereinladungen aus IMAP prüfen
 
-Installiere [CalDAV Pro 4.3.0](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
+Installiere [CalDAV Pro 4.3.1](https://www.npmjs.com/package/n8n-nodes-caldav-pro) und [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) oder neuere Versionen über npm.
 
 1. Importiere die [IMAP-Vorlage](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) in einer Testinstanz. Richte IMAP, CalDAV und SMTP ein. Verwende feste eigene Adressen für die Freigabe. Wähle für beide Kalenderschritte denselben Zugang und Zielkalender.
 2. **Prepare CalDAV Sync** gruppiert die Einladung und ihre Serienausnahmen nach UID. **Event → Preview Invitation** prüft alle sichtbaren Kalender. Du siehst Änderungen, Überschneidungen und die bisherige Version. Bei unvollständigen Abfragen wird nichts geschrieben.

@@ -1,6 +1,6 @@
 # Testing
 
-These results are from 29 December 2026 and cover 4.3.0. The [provider workflow](../.github/workflows/providers.yml) repeats the provider tests, the invitation test and the update in n8n on pull requests. See the run for the specific commit for results.
+The provider tests are from 30 December 2026 and cover 4.3.1. The other results are from the day before and cover 4.3.0. The [provider workflow](../.github/workflows/providers.yml) repeats the provider tests, the invitation test and the update in n8n on pull requests. See the run for the specific commit for results.
 
 The [IMAP AI integration suite](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/scripts/caldav.mjs) uses a local GreenMail mailbox and a separate Radicale store. It checks approvals with simulated decisions. No external accounts are required.
 

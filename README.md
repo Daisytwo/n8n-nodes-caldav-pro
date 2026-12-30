@@ -74,7 +74,7 @@ This node gives n8n a full CRUD interface to CalDAV calendars. In practical term
 
 ### Review an IMAP invitation
 
-Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.3.0](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
+Use the [IMAP AI review workflow](https://github.com/Daisytwo/n8n-nodes-imap-ai/blob/main/examples/calendar.json) with [CalDAV Pro 4.3.1](https://www.npmjs.com/package/n8n-nodes-caldav-pro) and [IMAP Agent 1.0.2](https://www.npmjs.com/package/n8n-nodes-imap-agent) or later. Install both packages from npm.
 
 1. Choose a visible, writable target calendar. Use the same credentials and calendar in both event operations. IMAP **Prepare CalDAV Sync** supplies one `invitationIcs` per UID, including detached instances.
 2. **Preview Invitation** searches all calendars visible to the credential by exact UID. It reports the proposed change, existing event, conflicts, checked slot count and `reviewId`. Duplicate UIDs across calendars, missing strong ETags on existing entries and unrelated events are skipped.
